@@ -102,6 +102,7 @@ textarea { resize: vertical; }
 .view-switch a[aria-current] { background: var(--accent); color: var(--accent-ink); }
 .view-switch a:focus-visible { outline-offset: -3px; }
 .gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.15rem; }
+.category-card { color: var(--ink); text-decoration: none; }
 .watch-card { color: var(--ink); text-decoration: none; background: var(--white); border: 1px solid var(--line); border-radius: .5rem; overflow: hidden; }
 .watch-card:hover { border-color: var(--accent); }
 .watch-frame { display: grid; place-items: center; aspect-ratio: 6 / 5; background: var(--frame); overflow: hidden; }

@@ -57,7 +57,7 @@ export function categoryGrid(member: Member, categories: Category[]) {
   return `<div class="page-heading"><h1>My Collection</h1>
   ${member.role === 'owner' ? '<a class="button secondary" href="/categories">Manage categories</a>' : ''}</div>
   ${categories.length ? `<div class="category-grid">${categories.map((c) => `<a class="category-card" href="/c/${c.id}">
-    <div class="category-icon">${c.icon_path ? `<img src="/icon/${c.id}" alt="" loading="lazy">` : '<span class="photo-placeholder">No icon</span>'}</div>
+    ${c.icon_path ? `<div class="category-icon"><img src="/icon/${c.id}" alt="" loading="lazy"></div>` : ''}
     <h2>${e(c.name)}</h2></a>`).join('')}</div>` :
     `<div class="empty"><h2>No categories yet</h2>${member.role === 'owner' ? '<a class="button" href="/categories/new">Add a category</a>' : ''}</div>`}`;
 }
