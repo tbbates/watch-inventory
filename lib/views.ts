@@ -59,7 +59,7 @@ export function categoryGrid(member: Member, categories: Category[]) {
   ${categories.length ? `<div class="category-grid">${categories.map((c) => {
     const iconOnly = c.hide_name && c.icon_path;
     return `<a class="category-card" href="/c/${c.id}"${iconOnly ? ` aria-label="${e(c.name)}"` : ''}>
-    ${c.icon_path ? `<div class="category-icon"><img src="/icon/${c.id}" alt="${iconOnly ? e(c.name) : ''}" loading="lazy"></div>` : ''}
+    ${c.icon_path ? `<div class="category-icon"><img src="/icon/${c.id}" alt="${e(c.icon_title || (iconOnly ? c.name : ''))}"${c.icon_title ? ` title="${e(c.icon_title)}"` : ''} loading="lazy"></div>` : ''}
     ${iconOnly ? '' : `<h2>${e(c.name)}</h2>`}</a>`;
   }).join('')}</div>` :
     `<div class="empty"><h2>No categories yet</h2>${member.role === 'owner' ? '<a class="button" href="/categories/new">Add a category</a>' : ''}</div>`}`;
@@ -85,6 +85,7 @@ export function categoryEditor(category?: Category, fields: CategoryField[] = []
   return `<p><a href="/categories">Back to categories</a></p><h1>Edit ${e(category.name)}</h1>${notice(message)}
     <form method="post" action="/categories/${category.id}" class="stack category-settings">
       <label>Name<input name="name" value="${e(category.name)}" maxlength="80" required></label>
+      <label>Icon title (tooltip and alt text for the icon)<input name="icon_title" value="${e(category.icon_title ?? '')}" maxlength="120"></label>
       <label class="check"><input type="checkbox" name="hide_name"${category.hide_name && category.icon_path ? ' checked' : ''}${category.icon_path ? '' : ' disabled'}> Show only the icon (hide the name on the collection)</label>
       ${category.icon_path ? '' : '<p class="muted">Upload an icon below to turn this on.</p>'}
       <button class="button secondary">Save</button></form>
