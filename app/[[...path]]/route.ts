@@ -1,8 +1,9 @@
 import { authGet, authPost } from '../../lib/auth.ts';
 import { blogGet, blogSave } from '../../lib/blog.ts';
-import { browse, watchGet, watchPost } from '../../lib/collection.ts';
+import { categoriesGet, categoriesPost } from '../../lib/categories.ts';
+import { categoryList, chooser, itemGet, itemPost } from '../../lib/collection.ts';
 import { assertOrigin, currentMember, database, html, HttpError, noCache, redirect, requireMember } from '../../lib/http.ts';
-import { exportCollection, photoAction, photoGet, upload } from '../../lib/media.ts';
+import { exportCollection, iconGet, photoAction, photoGet, upload } from '../../lib/media.ts';
 import { InputError, uuid } from '../../lib/model.ts';
 import { sharingGet, sharingPost } from '../../lib/sharing.ts';
 import { issuePage } from '../../lib/views.ts';
@@ -23,7 +24,7 @@ function fail(error: unknown, json = false) {
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const parts = url.pathname.split('/').filter(Boolean);
-  const [section, id, action] = parts;
+  const [section, p1, p2, p3] = parts;
 
   try {
     if (url.pathname === '/favicon.ico') return new Response(null, { status: 204 });
@@ -34,18 +35,21 @@ export async function GET(request: Request) {
     const db = await database();
     const member = await currentMember(db);
     if (section === 'blog') return await blogGet(db, member, parts);
-    if (section === 'media' && action && uuid(action)) return await photoGet(db, member, id, action);
+    if (section === 'media' && p2 && uuid(p2)) return await photoGet(db, member, p1, p2);
+    if (section === 'icon' && uuid(p1)) return await iconGet(db, member, p1);
 
     if (!member) {
       if (!section) return redirect('/sign-in');
       throw new HttpError(401, 'Sign in with an account that has collection access.');
     }
-    if (!section) return await browse(db, member, url.searchParams);
-    if (section === 'watches' && (id === 'new' || uuid(id)) && (!action || action === 'edit')) {
-      return await watchGet(db, member, id, action, url);
+    if (!section) return await chooser(db, member);
+    if (section === 'categories') return await categoriesGet(db, member, parts, url);
+    if (section === 'c' && uuid(p1)) {
+      if (!p2) return await categoryList(db, member, p1, url.searchParams);
+      if (p2 === 'new' || (uuid(p2) && (!p3 || p3 === 'edit'))) return await itemGet(db, member, p1, p2, p3, url);
     }
-    if (section === 'sharing' && !id) return await sharingGet(db, member, request, url);
-    if (section === 'export' && !id) return await exportCollection(db, member);
+    if (section === 'sharing' && !p1) return await sharingGet(db, member, request, url);
+    if (section === 'export' && !p1) return await exportCollection(db, member);
     throw new HttpError(404, 'Check the address or go back to the collection.');
   } catch (error) {
     return fail(error);
@@ -55,7 +59,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const url = new URL(request.url);
   const parts = url.pathname.split('/').filter(Boolean);
-  const [section, id, action, detail, operation] = parts;
+  const [section, p1, p2, p3, p4, p5] = parts;
   const uploading = parts.at(-1) === 'upload';
   try {
     assertOrigin(request);
@@ -65,14 +69,18 @@ export async function POST(request: Request) {
     const db = await database();
     const member = await requireMember(db);
     if (section === 'sharing') return await sharingPost(db, member, parts, form);
-    if (section === 'watches') {
-      if (uuid(id) && action === 'upload') return await upload(db, member, 'watch', id, form);
-      if (uuid(id) && action === 'photos' && uuid(detail)) return await photoAction(db, member, id, detail, operation);
-      if (id === 'new' || uuid(id)) return await watchPost(db, member, id, action, form, request);
+    if (section === 'categories') {
+      if (uuid(p1) && p2 === 'upload') return await upload(db, member, 'category-icon', p1, form);
+      return await categoriesPost(db, member, parts, form);
     }
-    if (section === 'blog' && id === 'manage') {
-      if (uuid(action) && detail === 'upload') return await upload(db, member, 'blog', action, form);
-      if (action === 'new' || uuid(action)) return await blogSave(db, member, action, detail, form);
+    if (section === 'c' && uuid(p1)) {
+      if (uuid(p2) && p3 === 'upload') return await upload(db, member, 'item', p2, form);
+      if (uuid(p2) && p3 === 'photos' && uuid(p4)) return await photoAction(db, member, p1, p2, p4, p5);
+      if (p2 === 'new' || uuid(p2)) return await itemPost(db, member, p1, p2, p3, form, request);
+    }
+    if (section === 'blog' && p1 === 'manage') {
+      if (uuid(p2) && p3 === 'upload') return await upload(db, member, 'blog', p2, form);
+      if (p2 === 'new' || uuid(p2)) return await blogSave(db, member, p2, p3, form);
     }
     throw new HttpError(404, 'That action is unavailable.');
   } catch (error) {

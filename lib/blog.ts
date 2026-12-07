@@ -1,14 +1,25 @@
 import { ensure, html, HttpError, redirect, requireOwner } from './http.ts';
 import type { Database } from './http.ts';
 import { InputError, uuid, value } from './model.ts';
-import type { Member, Post, Watch } from './model.ts';
+import type { Category, Item, Member, Post } from './model.ts';
 import { blogAdmin, blogForm, blogIndex, blogPost, page } from './views.ts';
 
-const publicFields = 'id,slug,title,body,published_at,discussion_enabled,discord_channel_id,image_path';
+const publicFields = 'id,slug,title,body,published_at,discussion_enabled,image_path';
 
 export async function publicPost(db: Database, key: string, field: 'id' | 'slug') {
   return ensure(await db.from('published_blog_posts').select(publicFields)
     .not('published_at', 'is', null).lte('published_at', new Date().toISOString()).eq(field, key).maybeSingle()) as Post | null;
+}
+
+async function itemChoices(db: Database) {
+  const [items, categories] = await Promise.all([
+    db.from('items').select('id,title,category_id').order('title'),
+    db.from('categories').select('id,name'),
+  ]);
+  const names = new Map((ensure(categories) as Pick<Category, 'id' | 'name'>[]).map((c) => [c.id, c.name]));
+  return (ensure(items) as Pick<Item, 'id' | 'title' | 'category_id'>[]).map((item) => ({
+    id: item.id, label: `${names.get(item.category_id) ?? 'Item'}: ${item.title}`,
+  }));
 }
 
 export async function blogGet(db: Database, member: Member | null, parts: string[]) {
@@ -33,8 +44,7 @@ export async function blogGet(db: Database, member: Member | null, parts: string
   if (id !== 'new' && !uuid(id)) throw new HttpError(404, 'This post could not be found.');
   const post = id === 'new' ? undefined : await ownerPost(db, id);
   if (action === 'preview' && post) return html(page('Preview', blogPost(post, true), member));
-  const watches = ensure(await db.from('watches').select('id,manufacturer,model').order('manufacturer')) as Pick<Watch, 'id' | 'manufacturer' | 'model'>[];
-  return html(page(post ? 'Edit post' : 'New post', blogForm(post, watches), member));
+  return html(page(post ? 'Edit post' : 'New post', blogForm(post, await itemChoices(db)), member));
 }
 
 export async function ownerPost(db: Database, id: string) {
@@ -55,17 +65,17 @@ export async function blogSave(db: Database, member: Member, id: string, action:
   const title = value(form, 'title');
   const body = value(form, 'body', 100000);
   const slug = value(form, 'slug', 120) || title.normalize('NFKD').toLowerCase()
-    .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 120).replace(/^-|-$/g, '');
-  const watchId = value(form, 'watch_id');
+    .replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 120).replace(/^-|-$/g, '');
+  const itemId = value(form, 'item_id');
   if (!title || !body || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) || slug === 'manage') {
     throw new InputError('Enter a title, post text, and a valid URL slug. The slug “manage” is reserved.');
   }
-  if (watchId && !uuid(watchId)) throw new InputError('Check the associated watch.');
+  if (itemId && !uuid(itemId)) throw new InputError('Choose a valid associated item.');
   const intent = value(form, 'intent');
   const published = intent === 'publish' ? (prior?.published_at || new Date().toISOString())
     : intent === 'unpublish' ? null : prior?.published_at ?? null;
   const changes = {
-    title, body, slug, watch_id: watchId || null,
+    title, body, slug, item_id: itemId || null,
     discussion_enabled: form.has('discussion_enabled'), published_at: published,
   };
   const result = prior ? await db.from('blog_posts').update(changes).eq('id', prior.id).select('id').single()

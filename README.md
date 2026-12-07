@@ -1,6 +1,6 @@
 # Watch Inventory
 
-Watch Inventory is a private watch collection and journal with an owner-published public blog. It uses Next.js and TypeScript on Node.js 24, HTMX bundled from the `htmx.org` npm package, Supabase for Auth, PostgreSQL, and Storage, and Vercel for hosting. Public blog posts can enable Discord discussion through WidgetBot.
+Zeit Safe is a private collection and journal with an owner-published public blog. The owner defines categories (Watches, Rings, Bracelets, Necklaces, Earrings, and any others) with their own uploaded icon and fields; items belong to a category and carry those fields. Access is granted per category per person (editor, viewer, or none). It uses Next.js and TypeScript on Node.js 24, HTMX bundled from the `htmx.org` npm package, Supabase for Auth, PostgreSQL, and Storage, and Vercel for hosting. Public blog posts can enable discussion through utterances.
 
 ## Local setup
 
@@ -18,9 +18,7 @@ Fill in `.env.local`, then run `npm run dev` and open `http://localhost:3000`. K
 | `SUPABASE_URL` | Supabase API URL for the target project or local stack. |
 | `SUPABASE_PUBLISHABLE_KEY` | Publishable API key for the same target. |
 | `APP_ORIGIN` | App origin without a trailing slash. Use `http://localhost:3000` locally and the canonical HTTPS origin in production. |
-| `DISCORD_SERVER_ID` | Discord server ID for WidgetBot. |
-| `DISCORD_DEFAULT_CHANNEL_ID` | Default discussion channel ID in that server. |
-| `DISCORD_INVITE_URL` | Optional Discord invite URL for readers. Omit it when no public invite is available. |
+| `UTTERANCES_REPO` | Public GitHub repo (`owner/name`) backing utterances blog discussions. Install the utterances GitHub App on that repo with Issues enabled. |
 
 Run the same checks as CI with `npm run check` (TypeScript), `npm test`, and `npm run build`.
 

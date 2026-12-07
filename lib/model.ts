@@ -1,18 +1,24 @@
-export type Role = 'owner' | 'editor' | 'viewer';
-export type Member = { user_id: string; email: string; role: Role };
-export type Watch = ReturnType<typeof watchValues> & { id: string; created_at: string };
-export type Photo = { id: string; watch_id: string; path: string; filename: string; is_cover: boolean; created_at: string };
+export type Role = 'owner' | 'member';
+export type Member = { user_id: string; email: string; role: Role; access: Record<string, 'editor' | 'viewer'> };
+
+export type FieldType = 'text' | 'number' | 'date' | 'money' | 'boolean' | 'select';
+export type Category = { id: string; name: string; icon_path: string | null; position: number };
+export type CategoryField = {
+  id: string; category_id: string; label: string; field_type: FieldType;
+  options: string[] | null; position: number; required: boolean;
+};
+export type Item = { id: string; category_id: string; title: string; created_at: string };
+export type ItemValue = {
+  item_id?: string; field_id: string;
+  value_text?: string | null; value_number?: string | null; value_date?: string | null;
+  value_bool?: boolean | null; value_currency?: string | null;
+};
+export type ItemPhoto = { id: string; item_id: string; path: string; filename: string; is_cover: boolean; created_at: string };
 export type Entry = { id: string; author_email: string; body: string; created_at: string };
+export type Grant = { category_id: string; role: 'editor' | 'viewer' };
 export type Post = {
-  id: string;
-  slug: string;
-  title: string;
-  body: string;
-  published_at: string | null;
-  discussion_enabled: boolean;
-  discord_channel_id: string | null;
-  watch_id?: string | null;
-  image_path: string | null;
+  id: string; slug: string; title: string; body: string; published_at: string | null;
+  discussion_enabled: boolean; item_id?: string | null; image_path: string | null;
 };
 
 export class InputError extends Error {}
@@ -27,54 +33,88 @@ export function value(form: FormData, key: string, limit = 160): string {
   return result;
 }
 
-export function watchValues(form: FormData) {
-  const manufacturer = value(form, 'manufacturer');
-  const model = value(form, 'model');
-  const purchaseDate = value(form, 'purchase_date');
-  const purchasePrice = value(form, 'purchase_price');
-  const currency = value(form, 'currency', 3).toUpperCase();
-  const lugWidth = value(form, 'lug_width');
-
-  if (!manufacturer || !model) throw new InputError('Enter a manufacturer and model.');
-  if (purchaseDate) {
-    const date = new Date(purchaseDate);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(purchaseDate) || Number.isNaN(+date) || date.toISOString().slice(0, 10) !== purchaseDate) {
-      throw new InputError('Enter a valid purchase date.');
-    }
-  }
-  if (purchasePrice && (!/^\d{1,10}(\.\d{1,2})?$/.test(purchasePrice) || !/^[A-Z]{3}$/.test(currency))) {
-    throw new InputError('Enter a price and a three-letter currency code.');
-  }
-  if (lugWidth && (!/^\d{1,2}(\.\d{1,2})?$/.test(lugWidth) || Number(lugWidth) <= 0)) {
-    throw new InputError('Enter a lug width greater than zero in millimeters.');
-  }
-
-  return {
-    manufacturer,
-    model,
-    reference: value(form, 'reference') || null,
-    serial_number: value(form, 'serial_number') || null,
-    purchase_date: purchaseDate || null,
-    purchase_price: purchasePrice || null,
-    currency: purchasePrice ? currency : null,
-    dial_color: value(form, 'dial_color') || null,
-    case_material: value(form, 'case_material') || null,
-    movement_type: value(form, 'movement_type') || null,
-    caliber: value(form, 'caliber') || null,
-    lug_width: lugWidth || null,
-  };
-}
-
-export const canEdit = (member: Member) => member.role === 'owner' || member.role === 'editor';
 export const uuid = (id: string) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+
+export const canView = (member: Member, categoryId: string) =>
+  member.role === 'owner' || member.access[categoryId] === 'editor' || member.access[categoryId] === 'viewer';
+export const canEdit = (member: Member, categoryId: string) =>
+  member.role === 'owner' || member.access[categoryId] === 'editor';
 
 export const dateLabel = (date: string) => new Intl.DateTimeFormat('en-US', {
   dateStyle: 'medium', timeZone: 'UTC',
 }).format(new Date(date));
 
-export function purchaseLabel(watch: Watch) {
-  if (watch.purchase_price == null) return '';
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency', currency: watch.currency || 'USD', currencyDisplay: 'code',
-  }).format(Number(watch.purchase_price));
+// Parse and validate one field's submitted value into typed columns.
+// Returns null for an empty optional (non-boolean) field.
+export function fieldValueFromForm(field: CategoryField, form: FormData): ItemValue | null {
+  const base: ItemValue = { field_id: field.id };
+  if (field.field_type === 'boolean') return { ...base, value_bool: form.has(field.id) };
+  const raw = value(form, field.id, 10000);
+  if (!raw) {
+    if (field.required) throw new InputError(`Enter ${field.label}.`);
+    return null;
+  }
+  switch (field.field_type) {
+    case 'text':
+      return { ...base, value_text: raw };
+    case 'number':
+      if (!/^\d{1,12}(\.\d{1,4})?$/.test(raw)) throw new InputError(`${field.label} must be a number.`);
+      return { ...base, value_number: raw };
+    case 'date': {
+      const date = new Date(raw);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(+date) || date.toISOString().slice(0, 10) !== raw) {
+        throw new InputError(`${field.label} must be a valid date.`);
+      }
+      return { ...base, value_date: raw };
+    }
+    case 'money': {
+      const currency = value(form, `${field.id}_currency`, 3).toUpperCase();
+      if (!/^\d{1,10}(\.\d{1,2})?$/.test(raw) || !/^[A-Z]{3}$/.test(currency)) {
+        throw new InputError(`${field.label} needs an amount and a three-letter currency.`);
+      }
+      return { ...base, value_number: raw, value_currency: currency };
+    }
+    case 'select':
+      if (!field.options?.includes(raw)) throw new InputError(`Choose a valid ${field.label}.`);
+      return { ...base, value_text: raw };
+  }
+}
+
+// Build the title plus one value row per non-empty field from a submitted item form.
+export function itemFromForm(fields: CategoryField[], form: FormData): { title: string; values: ItemValue[] } {
+  const title = value(form, 'title');
+  if (!title) throw new InputError('Enter a name for this item.');
+  const values = fields.map((field) => fieldValueFromForm(field, form)).filter((v): v is ItemValue => v !== null);
+  return { title, values };
+}
+
+export function displayFieldValue(field: CategoryField, v: ItemValue | undefined): string {
+  if (!v) return '';
+  switch (field.field_type) {
+    case 'money':
+      return v.value_number == null ? '' : new Intl.NumberFormat('en-US', {
+        style: 'currency', currency: v.value_currency || 'USD', currencyDisplay: 'code',
+      }).format(Number(v.value_number));
+    case 'number':
+      return v.value_number ?? '';
+    case 'date':
+      return v.value_date ? dateLabel(v.value_date) : '';
+    case 'boolean':
+      return v.value_bool ? 'Yes' : 'No';
+    default:
+      return v.value_text ?? '';
+  }
+}
+
+// Index an item's values by field id for rendering.
+export const valuesByField = (values: ItemValue[]) => new Map(values.map((v) => [v.field_id, v]));
+
+// Parse a sharing matrix (fields named role_<categoryId> = none|viewer|editor).
+export function grantsFromForm(categoryIds: string[], form: FormData): Grant[] {
+  const grants: Grant[] = [];
+  for (const id of categoryIds) {
+    const role = form.get(`role_${id}`);
+    if (role === 'editor' || role === 'viewer') grants.push({ category_id: id, role });
+  }
+  return grants;
 }

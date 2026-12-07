@@ -1,32 +1,54 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-test('watch input preserves identifiers, optional fields, and decimal prices', async () => {
-  const { watchValues } = await import('../lib/model.ts');
-  const form = new FormData();
-  form.set('manufacturer', '  Seiko  ');
-  form.set('model', 'Alpinist');
-  form.set('serial_number', '000123');
-  form.set('purchase_price', '1200.01');
-  form.set('currency', 'usd');
-  const watch = watchValues(form);
-  assert.equal(watch.manufacturer, 'Seiko');
-  assert.equal(watch.serial_number, '000123');
-  assert.equal(watch.reference, null);
-  assert.equal(watch.purchase_price, '1200.01');
-  assert.equal(watch.currency, 'USD');
+const field = (over: Record<string, unknown>) =>
+  ({ id: 'f', category_id: 'c', label: 'Field', field_type: 'text', options: null, position: 0, required: false, ...over }) as any;
+
+test('money field parses amount + uppercased currency; rejects bad input', async () => {
+  const { fieldValueFromForm } = await import('../lib/model.ts');
+  const money = field({ id: 'p', label: 'Purchase price', field_type: 'money' });
+  const form = new FormData(); form.set('p', '1200.50'); form.set('p_currency', 'usd');
+  assert.deepEqual(fieldValueFromForm(money, form), { field_id: 'p', value_number: '1200.50', value_currency: 'USD' });
+  const bad = new FormData(); bad.set('p', '12'); bad.set('p_currency', 'US');
+  assert.throws(() => fieldValueFromForm(money, bad));
 });
 
-test('invalid dates and negative or over-precise prices are rejected', async () => {
-  const { watchValues } = await import('../lib/model.ts');
-  for (const [name, value] of [['purchase_date', '2026-02-30'], ['purchase_price', '-1'], ['purchase_price', '10.001']]) {
-    const form = new FormData();
-    form.set('manufacturer', 'Seiko');
-    form.set('model', 'Alpinist');
-    form.set('currency', 'USD');
-    form.set(name, value);
-    assert.throws(() => watchValues(form));
-  }
+test('number/date/select validate; required empty throws; optional empty is null', async () => {
+  const { fieldValueFromForm } = await import('../lib/model.ts');
+  assert.throws(() => fieldValueFromForm(field({ field_type: 'number', required: true }), new FormData()));
+  assert.equal(fieldValueFromForm(field({ field_type: 'text' }), new FormData()), null);
+  const d = new FormData(); d.set('f', '2026-13-40');
+  assert.throws(() => fieldValueFromForm(field({ field_type: 'date' }), d));
+  const s = new FormData(); s.set('f', 'Platinum');
+  assert.throws(() => fieldValueFromForm(field({ field_type: 'select', options: ['Gold', 'Silver'] }), s));
+});
+
+test('itemFromForm requires a title and collects non-empty values', async () => {
+  const { itemFromForm } = await import('../lib/model.ts');
+  const fields = [field({ id: 'a', field_type: 'text' }), field({ id: 'b', field_type: 'number' })];
+  assert.throws(() => itemFromForm(fields, new FormData()));
+  const form = new FormData(); form.set('title', 'Gold band'); form.set('a', 'Cartier');
+  assert.deepEqual(itemFromForm(fields, form), { title: 'Gold band', values: [{ field_id: 'a', value_text: 'Cartier' }] });
+});
+
+test('canView/canEdit respect owner and per-category grants', async () => {
+  const { canView, canEdit } = await import('../lib/model.ts');
+  const owner = { user_id: 'o', email: 'o', role: 'owner', access: {} } as any;
+  const m = { user_id: 'm', email: 'm', role: 'member', access: { A: 'editor', B: 'viewer' } } as any;
+  assert.equal(canEdit(owner, 'anything'), true);
+  assert.equal(canEdit(m, 'A'), true);
+  assert.equal(canEdit(m, 'B'), false);
+  assert.equal(canView(m, 'B'), true);
+  assert.equal(canView(m, 'C'), false);
+});
+
+test('grantsFromForm keeps only editor/viewer selections', async () => {
+  const { grantsFromForm } = await import('../lib/model.ts');
+  const form = new FormData();
+  form.set('role_A', 'editor'); form.set('role_B', 'none'); form.set('role_C', 'viewer');
+  assert.deepEqual(grantsFromForm(['A', 'B', 'C'], form), [
+    { category_id: 'A', role: 'editor' }, { category_id: 'C', role: 'viewer' },
+  ]);
 });
 
 test('HTML output escapes journal text and user-provided attributes', async () => {
@@ -37,7 +59,7 @@ test('HTML output escapes journal text and user-provided attributes', async () =
 const samplePost = {
   id: '11111111-1111-1111-1111-111111111111', slug: 'my-first-watch', title: 'My First Watch',
   body: 'Body text', published_at: '2026-01-01T00:00:00.000Z', discussion_enabled: true,
-  discord_channel_id: null, watch_id: null, image_path: null,
+  item_id: null, image_path: null,
 };
 
 test('published post embeds utterances discussion keyed by slug, not Discord', async () => {

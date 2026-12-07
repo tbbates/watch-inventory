@@ -49,13 +49,20 @@ export async function database() {
 
 export type Database = Awaited<ReturnType<typeof database>>;
 
-export async function currentMember(db: Database) {
+export async function currentMember(db: Database): Promise<Member | null> {
   const { data: { user } } = await db.auth.getUser();
   if (!user) return null;
   const { data, error } = await db.from('members').select('user_id,email,role')
     .eq('user_id', user.id).maybeSingle();
   if (error) throw new HttpError(503, 'The collection is temporarily unavailable.');
-  return data as Member | null;
+  if (!data) return null;
+  const access: Record<string, 'editor' | 'viewer'> = {};
+  if (data.role !== 'owner') {
+    const grants = await db.from('member_categories').select('category_id,role').eq('user_id', user.id);
+    if (grants.error) throw new HttpError(503, 'The collection is temporarily unavailable.');
+    for (const g of grants.data ?? []) access[g.category_id] = g.role as 'editor' | 'viewer';
+  }
+  return { user_id: data.user_id, email: data.email, role: data.role as Member['role'], access };
 }
 
 export async function requireMember(db: Database) {

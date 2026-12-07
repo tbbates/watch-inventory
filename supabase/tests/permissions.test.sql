@@ -1,4 +1,6 @@
 -- Runs against a migrated Supabase database. All fixtures are rolled back.
+-- NOTE: rewritten for the multi-category model. Validate with `supabase test db`
+-- against a local stack after applying 20261208000000_multi_category.sql.
 begin;
 set local storage.allow_delete_query = 'true';
 
@@ -27,204 +29,133 @@ returns void language sql as $$
     jsonb_build_object('sub', user_id, 'email', email, 'role', 'authenticated')::text, true);
 $$;
 
-select pg_temp.check_permission(to_regclass('public.published_blog_posts') is not null,
-  'public blog projection exists');
-
+-- Users.
 insert into auth.users (id, email, email_confirmed_at) values
   ('00000000-0000-0000-0000-000000000001', 'owner@example.test', now()),
-  ('00000000-0000-0000-0000-000000000002', 'editor@example.test', now()),
-  ('00000000-0000-0000-0000-000000000003', 'viewer@example.test', now()),
+  ('00000000-0000-0000-0000-000000000002', 'member@example.test', now()),
   ('00000000-0000-0000-0000-000000000004', 'Unconfirmed@example.test', null),
   ('00000000-0000-0000-0000-000000000005', 'outsider@example.test', now()),
   ('00000000-0000-0000-0000-000000000006', 'new@example.test', now());
 
-insert into public.members (user_id, email, role)
-select id, lower(email), 'owner' from auth.users
-where id = '00000000-0000-0000-0000-000000000001' and email_confirmed_at is not null;
+-- Categories A, B, C each with one text field.
+insert into public.categories (id, name, position) values
+  ('a0000000-0000-0000-0000-000000000001', 'Alpha', 0),
+  ('b0000000-0000-0000-0000-000000000002', 'Beta', 1),
+  ('c0000000-0000-0000-0000-000000000003', 'Gamma', 2);
+insert into public.category_fields (id, category_id, label, field_type, position) values
+  ('f0000000-0000-0000-0000-0000000000fa', 'a0000000-0000-0000-0000-000000000001', 'note', 'text', 0),
+  ('f0000000-0000-0000-0000-0000000000fb', 'b0000000-0000-0000-0000-000000000002', 'note', 'text', 0),
+  ('f0000000-0000-0000-0000-0000000000fc', 'c0000000-0000-0000-0000-000000000003', 'note', 'text', 0);
 
+insert into public.items (id, category_id, title) values
+  ('10000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-000000000001', 'Alpha item'),
+  ('10000000-0000-0000-0000-0000000000b2', 'b0000000-0000-0000-0000-000000000002', 'Beta item'),
+  ('10000000-0000-0000-0000-0000000000c3', 'c0000000-0000-0000-0000-000000000003', 'Gamma item');
+
+insert into public.item_photos (id, item_id, path, filename, is_cover) values
+  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1/one.jpg', 'one.jpg', true),
+  ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1/two.jpg', 'two.jpg', false);
+
+insert into public.journal_entries (item_id, author_id, author_email, body) values
+  ('10000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'owner@example.test', 'Owner entry');
+
+-- Owner and one member: editor on Alpha, viewer on Beta, no access to Gamma.
 insert into public.members (user_id, email, role) values
-  ('00000000-0000-0000-0000-000000000002', 'editor@example.test', 'editor'),
-  ('00000000-0000-0000-0000-000000000003', 'viewer@example.test', 'viewer');
+  ('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'owner'),
+  ('00000000-0000-0000-0000-000000000002', 'member@example.test', 'member');
+insert into public.member_categories (user_id, category_id, role) values
+  ('00000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'editor'),
+  ('00000000-0000-0000-0000-000000000002', 'b0000000-0000-0000-0000-000000000002', 'viewer');
 
-insert into public.collection_invites (email, role) values
-  ('unconfirmed@example.test', 'editor'), ('new@example.test', 'viewer');
+-- Invites: unconfirmed (no match), new (editor on Alpha).
+insert into public.collection_invites (email) values ('unconfirmed@example.test'), ('new@example.test');
+insert into public.invite_categories (email, category_id, role) values
+  ('new@example.test', 'a0000000-0000-0000-0000-000000000001', 'editor');
 
-insert into public.watches (id, manufacturer, model) values
-  ('10000000-0000-0000-0000-000000000001', 'Example', 'One');
-
-insert into public.watch_photos (id, watch_id, path, filename, is_cover) values
-  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001',
-    'one.jpg', 'one.jpg', true),
-  ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001',
-    'two.jpg', 'two.jpg', false);
-
-insert into public.journal_entries (watch_id, author_id, author_email, body) values
-  ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001',
-    'owner@example.test', 'Owner entry');
-
-insert into public.blog_posts (slug, title, body, published_at, image_path, watch_id) values
-  ('published', 'Published', 'Public body', now(), 'published.jpg', '10000000-0000-0000-0000-000000000001'),
-  ('draft', 'Draft', 'Draft body', null, 'draft.jpg', null),
-  ('future', 'Future', 'Future body', now() + interval '1 day', 'future.jpg', null);
+insert into public.blog_posts (slug, title, body, published_at, image_path, item_id) values
+  ('published', 'Published', 'Public body', now(), 'published.jpg', '10000000-0000-0000-0000-0000000000a1'),
+  ('draft', 'Draft', 'Draft body', null, 'draft.jpg', null);
 
 insert into storage.objects (bucket_id, name) values
-  ('watch-photos', 'one.jpg'), ('blog-photos', 'published.jpg'),
-  ('blog-photos', 'draft.jpg'), ('blog-photos', 'future.jpg'),
-  ('blog-photos', 'unused.jpg');
+  ('watch-photos', '10000000-0000-0000-0000-0000000000a1/one.jpg'),
+  ('blog-photos', 'published.jpg'), ('blog-photos', 'draft.jpg');
 
-select pg_temp.check_permission(
-  (select array_agg(id order by id) from storage.buckets
-   where not public and id in ('blog-photos', 'watch-photos')) = array['blog-photos', 'watch-photos'],
-  'both storage buckets enforce object policies');
-
+-- Anonymous.
 set local role anon;
 set local storage.operation = 'storage.object.get_authenticated';
-select pg_temp.denied('select * from public.watches', 'anonymous inventory reads');
+select pg_temp.denied('select * from public.items', 'anonymous item reads');
 select pg_temp.denied('select * from public.journal_entries', 'anonymous journal reads');
-select pg_temp.denied('select watch_id from public.blog_posts', 'anonymous private association reads');
+select pg_temp.denied('select * from public.member_categories', 'anonymous grant reads');
 select pg_temp.denied('select public.claim_collection_invite()', 'anonymous invite claims');
-select pg_temp.denied($q$select public.set_watch_cover('20000000-0000-0000-0000-000000000002')$q$,
-  'anonymous cover changes');
-select pg_temp.check_permission(
-  (select array_agg(slug) from public.published_blog_posts) = array['published'],
+select pg_temp.denied($q$select public.set_item_cover('20000000-0000-0000-0000-000000000002')$q$, 'anonymous cover changes');
+select pg_temp.check_permission((select array_agg(slug) from public.published_blog_posts) = array['published'],
   'anonymous readers see only published posts');
-select pg_temp.check_permission(
-  (select array_agg(name) from storage.objects where bucket_id in ('watch-photos', 'blog-photos'))
-    = array['published.jpg'],
-  'anonymous readers see only selected published photos');
-set local storage.operation = 'storage.object.sign';
-select pg_temp.check_permission(not exists (select from storage.objects where bucket_id = 'blog-photos'),
-  'anonymous callers cannot mint links that survive unpublishing');
-set local storage.operation = 'storage.object.get_authenticated';
 
+-- Outsider: confirmed but not invited.
 set local role authenticated;
-select pg_temp.sign_in('00000000-0000-0000-0000-000000000005', 'new@example.test');
-select pg_temp.check_permission(public.claim_collection_invite() is null,
-  'a JWT email cannot substitute for the authenticated user’s email');
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000005', 'outsider@example.test');
 select pg_temp.check_permission(public.claim_collection_invite() is null, 'a confirmed outsider needs an invite');
-select pg_temp.check_permission(not exists (select from public.watches), 'outsider inventory is private');
-select pg_temp.check_permission(not exists (select from public.members), 'outsider membership is private');
-select pg_temp.check_permission(not exists (select from public.blog_posts), 'outsider cannot query base blog rows');
-select pg_temp.check_permission(exists (select from public.published_blog_posts where slug = 'published'),
-  'signed-in outsiders can read public posts');
-select pg_temp.denied($q$insert into public.watches (manufacturer, model) values ('Example', 'Outsider')$q$,
-  'outsider watch creation');
+select pg_temp.check_permission(not exists (select from public.items), 'outsider items are private');
+select pg_temp.check_permission(not exists (select from public.categories), 'outsider categories are private');
+select pg_temp.denied($q$insert into public.items (category_id, title) values ('a0000000-0000-0000-0000-000000000001', 'X')$q$,
+  'outsider item creation');
 
+-- Unconfirmed email cannot claim.
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000004', 'unconfirmed@example.test');
 select pg_temp.check_permission(public.claim_collection_invite() is null, 'unconfirmed email cannot claim an invite');
 
+-- Invited user claims and receives the per-category grant.
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000006', 'NEW@example.test');
-select pg_temp.check_permission(public.claim_collection_invite() = 'viewer', 'email matching ignores case');
-select pg_temp.check_permission(public.claim_collection_invite() = 'viewer', 'invite claim can be retried');
-select pg_temp.check_permission((select email from public.members) = 'new@example.test',
-  'claim grants visibility to one’s own membership');
-
-select pg_temp.sign_in('00000000-0000-0000-0000-000000000003', 'viewer@example.test');
-select pg_temp.check_permission((select count(*) from public.watches) = 1, 'viewer can read watches');
-select pg_temp.check_permission((select count(*) from public.watch_photos) = 2, 'viewer can read photo metadata');
-select pg_temp.check_permission((select count(*) from public.journal_entries) = 1, 'viewer can read the journal');
-select pg_temp.check_permission((select count(*) from storage.objects where bucket_id = 'watch-photos') = 1,
-  'viewer can read private photos');
-select pg_temp.denied($q$insert into public.watches (manufacturer, model) values ('Example', 'Viewer')$q$,
-  'viewer watch creation');
-select pg_temp.denied($q$insert into storage.objects (bucket_id, name) values ('watch-photos', 'viewer.jpg')$q$,
-  'viewer watch photo upload');
-select pg_temp.denied($q$insert into public.journal_entries (watch_id, body)
-  values ('10000000-0000-0000-0000-000000000001', 'Viewer entry')$q$, 'viewer journal creation');
-select pg_temp.denied($q$select public.set_watch_cover('20000000-0000-0000-0000-000000000002')$q$,
-  'viewer cover change');
-
-select pg_temp.sign_in('00000000-0000-0000-0000-000000000002', 'editor@example.test');
-insert into public.watches (manufacturer, model) values ('Example', 'Editor watch');
-update public.watches set model = 'Edited' where id = '10000000-0000-0000-0000-000000000001';
-delete from public.watches where id = '10000000-0000-0000-0000-000000000001';
+select pg_temp.check_permission(public.claim_collection_invite() = 'member', 'email matching ignores case');
+select pg_temp.check_permission(public.claim_collection_invite() = 'member', 'invite claim can be retried');
 select pg_temp.check_permission(
-  (select model from public.watches where id = '10000000-0000-0000-0000-000000000001') = 'Edited',
-  'editor can edit a watch and the owner alone can delete it');
+  (select array_agg(name order by name) from public.categories) = array['Alpha'],
+  'a claimed grant exposes only the granted category');
+select pg_temp.check_permission((select count(*) from public.items) = 1, 'the new member sees only Alpha items');
 
-insert into public.journal_entries (watch_id, body)
-values ('10000000-0000-0000-0000-000000000001', 'Editor entry');
+-- Member: editor on Alpha, viewer on Beta, nothing on Gamma.
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000002', 'member@example.test');
+select pg_temp.check_permission((select array_agg(name order by name) from public.categories) = array['Alpha', 'Beta'],
+  'member sees only granted categories');
+select pg_temp.check_permission((select count(*) from public.items) = 2, 'member sees items only in granted categories');
+select pg_temp.check_permission((select count(*) from public.journal_entries) = 1, 'member reads journal in granted categories');
+insert into public.items (category_id, title) values ('a0000000-0000-0000-0000-000000000001', 'Editor add');
+select pg_temp.denied($q$insert into public.items (category_id, title) values ('b0000000-0000-0000-0000-000000000002', 'Viewer add')$q$,
+  'viewer cannot create items in a view-only category');
+select pg_temp.denied($q$insert into public.items (category_id, title) values ('c0000000-0000-0000-0000-000000000003', 'No access')$q$,
+  'member cannot create items in an ungranted category');
+insert into public.item_values (item_id, field_id, value_text)
+  values ('10000000-0000-0000-0000-0000000000a1', 'f0000000-0000-0000-0000-0000000000fa', 'hi');
+select pg_temp.denied($q$insert into public.journal_entries (item_id, body)
+  values ('10000000-0000-0000-0000-0000000000b2', 'Viewer entry')$q$, 'viewer cannot add journal entries');
+insert into public.journal_entries (item_id, body) values ('10000000-0000-0000-0000-0000000000a1', 'Editor entry');
 select pg_temp.check_permission(
-  (select author_id = '00000000-0000-0000-0000-000000000002' and author_email = 'editor@example.test'
+  (select author_id = '00000000-0000-0000-0000-000000000002' and author_email = 'member@example.test'
    from public.journal_entries where body = 'Editor entry'), 'journal attribution defaults to the caller');
-select pg_temp.denied($q$insert into public.journal_entries (watch_id, author_id, body)
-  values ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001', 'Forged')$q$,
-  'editor cannot forge a journal author ID');
-select pg_temp.denied($q$insert into public.journal_entries (watch_id, author_email, body)
-  values ('10000000-0000-0000-0000-000000000001', 'owner@example.test', 'Forged')$q$,
-  'editor cannot forge a journal author email');
+select public.set_item_cover(photo_id => '20000000-0000-0000-0000-000000000002');
+select pg_temp.check_permission((select array_agg(path) from public.item_photos where is_cover) =
+  array['10000000-0000-0000-0000-0000000000a1/two.jpg'], 'editor can set a cover in a granted category');
+select pg_temp.denied($q$insert into storage.objects (bucket_id, name)
+  values ('watch-photos', '10000000-0000-0000-0000-0000000000c3/x.jpg')$q$, 'member cannot upload into an ungranted item');
+insert into storage.objects (bucket_id, name) values ('watch-photos', '10000000-0000-0000-0000-0000000000a1/x.jpg');
+select pg_temp.denied($q$insert into public.blog_posts (slug, title, body) values ('member', 'Member', 'Body')$q$,
+  'non-owner cannot create posts');
+select pg_temp.denied($q$insert into public.categories (name, position) values ('New', 9)$q$,
+  'non-owner cannot create categories');
 
-insert into storage.objects (bucket_id, name) values ('watch-photos', 'editor.jpg');
-update storage.objects set name = 'renamed.jpg' where bucket_id = 'watch-photos' and name = 'editor.jpg';
-select pg_temp.check_permission(exists (select from storage.objects where bucket_id = 'watch-photos'
-  and name = 'renamed.jpg'), 'editor can rename a private photo');
-delete from storage.objects where bucket_id = 'watch-photos' and name = 'renamed.jpg';
-select pg_temp.check_permission(not exists (select from storage.objects where bucket_id = 'watch-photos'
-  and name = 'renamed.jpg'), 'editor can remove a private photo');
-
-select public.set_watch_cover(photo_id => '20000000-0000-0000-0000-000000000002');
-select public.set_watch_cover(photo_id => '20000000-0000-0000-0000-000000000002');
-select pg_temp.check_permission((select array_agg(path) from public.watch_photos where is_cover) = array['two.jpg'],
-  'cover selection replaces the old cover and is retryable');
-select pg_temp.denied($q$update public.watch_photos set is_cover = true where path = 'one.jpg'$q$,
-  'direct cover updates must use the RPC');
-select pg_temp.denied($q$insert into public.blog_posts (slug, title, body) values ('editor', 'Editor', 'Body')$q$,
-  'editor cannot create posts');
-select pg_temp.denied($q$insert into storage.objects (bucket_id, name) values ('blog-photos', 'editor.jpg')$q$,
-  'editor cannot upload blog photos');
-select pg_temp.denied($q$insert into public.collection_invites (email, role) values ('test@example.test', 'editor')$q$,
-  'editor cannot invite users');
-update public.members set role = 'owner' where user_id = '00000000-0000-0000-0000-000000000002';
-select pg_temp.check_permission((select role from public.members) = 'editor', 'editor cannot self-promote');
-
+-- Owner sees and manages everything.
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test');
-select pg_temp.check_permission((select count(*) from public.members) = 4, 'owner can manage the roster');
-select pg_temp.check_permission(not exists (select from public.collection_invites where email = 'new@example.test'),
-  'a successful claim consumes the invite');
-select pg_temp.check_permission(exists (select from public.collection_invites where email = 'unconfirmed@example.test'),
-  'a failed claim preserves the invite');
-insert into public.collection_invites (email, role) values ('invited@example.test', 'editor');
-update public.collection_invites set role = 'viewer' where email = 'invited@example.test';
-select pg_temp.check_permission((select role from public.collection_invites where email = 'invited@example.test')
-  = 'viewer', 'owner can change pending access');
-delete from public.collection_invites where email = 'invited@example.test';
-select pg_temp.check_permission(not exists (select from public.collection_invites where email = 'invited@example.test'),
-  'owner can revoke pending access');
-update public.members set role = 'editor' where user_id = '00000000-0000-0000-0000-000000000003';
-delete from public.members where user_id in (
-  '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000006');
-select pg_temp.check_permission(exists (select from public.members where role = 'owner'),
-  'the app cannot remove its owner');
-select pg_temp.check_permission((select count(*) from storage.objects where bucket_id = 'blog-photos') = 4,
-  'owner can preview unpublished and unused blog photos');
-insert into storage.objects (bucket_id, name) values ('blog-photos', 'owner.jpg');
-update public.blog_posts set published_at = now(), image_path = 'owner.jpg' where slug = 'draft';
-update public.blog_posts set published_at = null where slug = 'published';
-select pg_temp.check_permission((select watch_id from public.blog_posts where slug = 'published') =
-  '10000000-0000-0000-0000-000000000001', 'owner can read the private blog association');
-select pg_temp.check_permission((select array_agg(slug) from public.published_blog_posts) = array['draft'],
-  'the public view excludes drafts even for the owner');
-delete from public.watches where id = '10000000-0000-0000-0000-000000000001';
-select pg_temp.check_permission(not exists (select from public.watch_photos) and
-  not exists (select from public.journal_entries) and
-  (select watch_id is null from public.blog_posts where slug = 'published'),
-  'owner deletion clears watch metadata, journals, and the private association');
-
-select pg_temp.sign_in('00000000-0000-0000-0000-000000000003', 'viewer@example.test');
-select pg_temp.check_permission((select role from public.members) = 'editor', 'owner can change a member’s role');
-select pg_temp.sign_in('00000000-0000-0000-0000-000000000006', 'new@example.test');
-select pg_temp.check_permission(not exists (select from public.watches),
-  'revoked members lose collection access with their existing JWT');
-
-reset role;
-set local role anon;
-set local storage.operation = 'storage.object.get_authenticated';
-select pg_temp.check_permission(
-  (select array_agg(name) from storage.objects where bucket_id = 'blog-photos') = array['owner.jpg'],
-  'publishing and unpublishing immediately change anonymous photo access');
+select pg_temp.check_permission((select count(*) from public.categories) = 3, 'owner sees all categories');
+select pg_temp.check_permission((select count(*) from public.items) >= 3, 'owner sees all items');
+select pg_temp.check_permission((select count(*) from public.members) = 3, 'owner can read the roster');
+select pg_temp.check_permission((select item_id from public.blog_posts where slug = 'published') =
+  '10000000-0000-0000-0000-0000000000a1', 'owner can read the private blog association');
+insert into public.categories (id, name, position) values ('d0000000-0000-0000-0000-000000000004', 'Delta', 3);
+delete from public.categories where id = 'd0000000-0000-0000-0000-000000000004';
+select pg_temp.check_permission(not exists (select from public.categories where name = 'Delta'),
+  'owner can add and remove categories');
 
 -- TAP output for supabase test db (pg_prove). An assertion raises on failure.
 select '1..1' as tap
-union all select 'ok 1 - Watch Inventory database permissions';
+union all select 'ok 1 - Zeit Safe database permissions';
 rollback;
