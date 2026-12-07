@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Check, test, and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Build and test fixtures. Use mocks for calls to external services.
+      SUPABASE_URL: https://watch-inventory-ci.example.invalid
+      SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_fixture_00000000000000
+      APP_ORIGIN: http://localhost:3000
+      DISCORD_SERVER_ID: '111111111111111111'
+      DISCORD_DEFAULT_CHANNEL_ID: '222222222222222222'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build

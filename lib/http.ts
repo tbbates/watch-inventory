@@ -1,0 +1,79 @@
+import { createServerClient } from '@supabase/ssr';
+import { cookies } from 'next/headers';
+import type { Member } from './model.ts';
+
+export class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+export const noCache = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
+
+export function html(content: string, status = 200) {
+  return new Response(content, {
+    status,
+    headers: { ...noCache, 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'same-origin' },
+  });
+}
+
+export function redirect(location: string) {
+  return new Response(null, { status: 303, headers: { ...noCache, Location: location } });
+}
+
+export const homeUrl = (request: Request) => new URL(process.env.APP_ORIGIN || request.url).origin;
+
+export function assertOrigin(request: Request) {
+  const origin = request.headers.get('origin') ?? '';
+  if (origin !== homeUrl(request) && origin !== new URL(request.url).origin) {
+    throw new HttpError(403, 'Reload the page and try again.');
+  }
+}
+
+export async function database() {
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key) throw new HttpError(503, 'This installation is waiting for its Supabase configuration.');
+  const cookieStore = await cookies();
+  return createServerClient(url, key, {
+    cookies: {
+      getAll: () => cookieStore.getAll(),
+      setAll: (values) => {
+        for (const { name, value, options } of values) {
+          cookieStore.set(name, value, { ...options, httpOnly: true });
+        }
+      },
+    },
+  });
+}
+
+export type Database = Awaited<ReturnType<typeof database>>;
+
+export async function currentMember(db: Database) {
+  const { data: { user } } = await db.auth.getUser();
+  if (!user) return null;
+  const { data, error } = await db.from('members').select('user_id,email,role')
+    .eq('user_id', user.id).maybeSingle();
+  if (error) throw new HttpError(503, 'The collection is temporarily unavailable.');
+  return data as Member | null;
+}
+
+export async function requireMember(db: Database) {
+  const member = await currentMember(db);
+  if (!member) throw new HttpError(401, 'Sign in with an account that has collection access.');
+  return member;
+}
+
+export function requireOwner(member: Member) {
+  if (member.role !== 'owner') throw new HttpError(403, 'Only the owner can make that change.');
+}
+
+export function ensure<T>(result: { data: T; error: { message: string; code?: string } | null }): T {
+  if (result.error) {
+    console.error('Supabase request failed', result.error.code);
+    if (result.error.code === '23505') throw new HttpError(409, 'That value is already in use.');
+    if (result.error.code === '42501') throw new HttpError(403, 'You do not have access to make that change.');
+    throw new HttpError(503, 'The request could not be completed. Try again.');
+  }
+  return result.data;
+}
