@@ -5,7 +5,10 @@ export function page(title: string, content: string, member?: Member | null) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true}'>
-<title>${e(title)} | Zeit Safe</title><link rel="icon" type="image/png" href="/favicon.png"><link rel="stylesheet" href="/site.css"><script defer src="/htmx.js"></script><script defer src="/site.js"></script></head>
+<title>${e(title)} | Zeit Safe</title><link rel="icon" type="image/png" href="/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/site.css"><script defer src="/htmx.js"></script><script defer src="/site.js"></script></head>
 <body><a href="#main" class="skip-link">Skip to content</a><header class="site-header"><div class="header-inner">
 <a class="wordmark" href="/">Zeit Safe</a>
 <nav aria-label="Main navigation">
