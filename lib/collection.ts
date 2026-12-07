@@ -1,114 +1,148 @@
-import { ensure, html, HttpError, redirect, requireOwner } from './http.ts';
+import { ensure, html, HttpError, redirect } from './http.ts';
 import type { Database } from './http.ts';
-import { canEdit, InputError, value, watchValues } from './model.ts';
-import type { Entry, Member, Photo, Watch } from './model.ts';
-import { collection, page, watchDetail, watchForm, watchJournal } from './views.ts';
-import type { FilterOptions } from './views.ts';
+import { canEdit, canView, InputError, itemFromForm, value } from './model.ts';
+import type { Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member } from './model.ts';
+import { categoryGrid, itemDetail, itemForm, itemJournal, itemList, page } from './views.ts';
 
 const PAGE_SIZE = 24;
-const facets = ['manufacturer', 'dial_color', 'case_material', 'movement_type', 'lug_width'] as const;
-const sortColumns: Record<string, string> = { manufacturer: 'manufacturer', model: 'model', date: 'purchase_date', price: 'purchase_price' };
 
-export async function getWatch(db: Database, id: string) {
-  const watch = ensure(await db.from('watches').select('*').eq('id', id).maybeSingle()) as Watch | null;
-  if (!watch) throw new HttpError(404, 'This watch could not be found.');
-  return watch;
+export async function getCategory(db: Database, id: string) {
+  const category = ensure(await db.from('categories').select('*').eq('id', id).maybeSingle()) as Category | null;
+  if (!category) throw new HttpError(404, 'This category could not be found.');
+  return category;
 }
 
-async function getOptions(db: Database): Promise<FilterOptions> {
-  const data = ensure(await db.from('watches').select('manufacturer,dial_color,case_material,movement_type,lug_width').limit(1000));
-  return Object.fromEntries(facets.map((key) => [key, [...new Set((data ?? []).map((row) => row[key])
-    .filter((entry) => entry != null && entry !== ''))].sort((a, b) => String(a).localeCompare(String(b), 'en', { numeric: true }))]));
+export async function getFields(db: Database, categoryId: string) {
+  return (ensure(await db.from('category_fields').select('*').eq('category_id', categoryId).order('position')) ?? []) as CategoryField[];
 }
 
-function getEntries(db: Database, id: string) {
-  return db.from('journal_entries').select('id,author_email,body,created_at').eq('watch_id', id).order('created_at', { ascending: false });
+export async function getItem(db: Database, id: string, categoryId: string) {
+  const item = ensure(await db.from('items').select('*').eq('id', id).eq('category_id', categoryId).maybeSingle()) as Item | null;
+  if (!item) throw new HttpError(404, 'This item could not be found.');
+  return item;
 }
 
-export async function browse(db: Database, member: Member, params: URLSearchParams) {
+function getEntries(db: Database, itemId: string) {
+  return db.from('journal_entries').select('id,author_email,body,created_at').eq('item_id', itemId).order('created_at', { ascending: false });
+}
+
+function getValues(db: Database, itemId: string) {
+  return db.from('item_values').select('*').eq('item_id', itemId);
+}
+
+export function requireEditor(member: Member, categoryId: string) {
+  if (!canEdit(member, categoryId)) throw new HttpError(403, 'You have read-only access to this category.');
+}
+
+function requireViewer(member: Member, categoryId: string) {
+  if (!canView(member, categoryId)) throw new HttpError(404, 'This category could not be found.');
+}
+
+// Reconstruct submitted values (unvalidated) to re-render a form after an input error.
+function rawValues(fields: CategoryField[], form: FormData): Map<string, ItemValue> {
+  const map = new Map<string, ItemValue>();
+  for (const field of fields) {
+    const raw = value(form, field.id, 10000);
+    if (field.field_type === 'boolean') map.set(field.id, { field_id: field.id, value_bool: form.has(field.id) });
+    else if (field.field_type === 'money') map.set(field.id, { field_id: field.id, value_number: raw, value_currency: value(form, `${field.id}_currency`, 3) });
+    else if (field.field_type === 'number') map.set(field.id, { field_id: field.id, value_number: raw });
+    else if (field.field_type === 'date') map.set(field.id, { field_id: field.id, value_date: raw });
+    else map.set(field.id, { field_id: field.id, value_text: raw });
+  }
+  return map;
+}
+
+export async function chooser(db: Database, member: Member) {
+  const categories = (ensure(await db.from('categories').select('*').order('position')) ?? []) as Category[];
+  return html(page('My Collection', categoryGrid(member, categories), member));
+}
+
+export async function categoryList(db: Database, member: Member, categoryId: string, params: URLSearchParams) {
+  const category = await getCategory(db, categoryId);
+  requireViewer(member, categoryId);
+  const fields = await getFields(db, categoryId);
   const pageNumber = Math.min(1000000, Math.max(1, parseInt(params.get('page') || '', 10) || 1));
-  const sort = params.get('sort') || '';
-  let query = db.from('watches').select('*', { count: 'exact' });
+  const sort = params.get('sort') === 'title' ? 'title' : 'recent';
   const search = (params.get('q') || '').trim().slice(0, 120);
-  if (search) {
-    const pattern = JSON.stringify(`%${search.replace(/[\\%_*]/g, '\\$&')}%`);
-    query = query.or(['manufacturer', 'model', 'reference', 'serial_number'].map((field) => `${field}.ilike.${pattern}`).join(','));
-  }
-  for (const field of facets) {
-    const selected = params.get(field)?.slice(0, 160);
-    if (selected && (field !== 'lug_width' || /^\d{1,2}(\.\d{1,2})?$/.test(selected))) query = query.eq(field, selected);
-  }
+  let query = db.from('items').select('*', { count: 'exact' }).eq('category_id', categoryId);
+  if (search) query = query.ilike('title', `%${search.replace(/[\\%_]/g, '\\$&')}%`);
   const offset = (pageNumber - 1) * PAGE_SIZE;
-  const sortColumn = Object.hasOwn(sortColumns, sort) ? sortColumns[sort] : 'created_at';
-  const [result, options] = await Promise.all([
-    query.order(sortColumn, { ascending: sort === 'manufacturer' || sort === 'model', nullsFirst: false })
-      .order('id').range(offset, offset + PAGE_SIZE - 1),
-    getOptions(db),
-  ]);
-  const watches = (ensure(result) ?? []) as Watch[];
-  const photos = watches.length ? ensure(await db.from('watch_photos').select('*')
-    .in('watch_id', watches.map((watch) => watch.id)).order('created_at')) as Photo[] : [];
-  return html(page('My Collection', collection(member, watches, photos, params, options, result.count ?? 0, pageNumber, PAGE_SIZE), member));
+  const result = await query.order(sort === 'title' ? 'title' : 'created_at', { ascending: sort === 'title' })
+    .order('id').range(offset, offset + PAGE_SIZE - 1);
+  const items = (ensure(result) ?? []) as Item[];
+  const ids = items.map((item) => item.id);
+  const [values, photos] = ids.length
+    ? await Promise.all([
+      ensure(await db.from('item_values').select('*').in('item_id', ids)) as ItemValue[],
+      ensure(await db.from('item_photos').select('*').in('item_id', ids).order('is_cover', { ascending: false }).order('created_at')) as ItemPhoto[],
+    ])
+    : [[] as ItemValue[], [] as ItemPhoto[]];
+  return html(page(category.name, itemList(member, category, fields, items, values, photos, params, result.count ?? 0, pageNumber, PAGE_SIZE), member));
 }
 
-export function requireEditor(member: Member) {
-  if (!canEdit(member)) throw new HttpError(403, 'You have read-only access to the collection.');
-}
-
-export async function watchGet(db: Database, member: Member, id: string, mode: string, url: URL) {
+export async function itemGet(db: Database, member: Member, categoryId: string, id: string, mode: string, url: URL) {
+  const category = await getCategory(db, categoryId);
+  const fields = await getFields(db, categoryId);
   if (id === 'new' || mode === 'edit') {
-    requireEditor(member);
-    const [watch, options] = await Promise.all([id === 'new' ? null : getWatch(db, id), getOptions(db)]);
-    return html(page(watch ? 'Edit watch' : 'Add a watch', watchForm(watch, options), member));
+    requireEditor(member, categoryId);
+    if (id === 'new') return html(page(`Add to ${category.name}`, itemForm(category, fields), member));
+    const item = await getItem(db, id, categoryId);
+    const values = (ensure(await getValues(db, id)) ?? []) as ItemValue[];
+    return html(page(`Edit ${item.title}`, itemForm(category, fields, { item, values }), member));
   }
-  const [watch, photos, entries] = await Promise.all([
-    getWatch(db, id),
-    db.from('watch_photos').select('*').eq('watch_id', id).order('is_cover', { ascending: false }).order('created_at'),
+  requireViewer(member, categoryId);
+  const item = await getItem(db, id, categoryId);
+  const [values, photos, entries] = await Promise.all([
+    getValues(db, id),
+    db.from('item_photos').select('*').eq('item_id', id).order('is_cover', { ascending: false }).order('created_at'),
     getEntries(db, id),
   ]);
-  return html(page(watch.model, watchDetail(watch, ensure(photos) as Photo[], ensure(entries) as Entry[], member,
-    url.searchParams.get('message')?.slice(0, 240)), member));
+  return html(page(item.title, itemDetail(category, fields, item, ensure(values) as ItemValue[],
+    ensure(photos) as ItemPhoto[], ensure(entries) as Entry[], member, url.searchParams.get('message')?.slice(0, 240)), member));
 }
 
-export async function watchPost(db: Database, member: Member, id: string, action: string, form: FormData, request: Request) {
-  requireEditor(member);
-  const watchPath = `/watches/${id}`;
+export async function itemPost(db: Database, member: Member, categoryId: string, id: string, action: string, form: FormData, request: Request) {
+  requireEditor(member, categoryId);
+  const base = `/c/${categoryId}/${id}`;
   if (id === 'new' || action === 'edit') {
-    let changes;
+    const category = await getCategory(db, categoryId);
+    const fields = await getFields(db, categoryId);
+    let parsed;
     try {
-      changes = watchValues(form);
+      parsed = itemFromForm(fields, form);
     } catch (error) {
       if (!(error instanceof InputError)) throw error;
-      const entered = Object.fromEntries([...form.entries()].filter(([, entry]) => typeof entry === 'string'));
-      const watch = { ...entered, ...(id === 'new' ? {} : { id }) } as Partial<Watch>;
-      return html(page(id === 'new' ? 'Add a watch' : 'Edit watch', watchForm(watch, await getOptions(db), error.message), member), 422);
+      const current = { item: { id: id === 'new' ? '' : id, category_id: categoryId, title: value(form, 'title'), created_at: '' }, values: [...rawValues(fields, form).values()] };
+      return html(page(id === 'new' ? `Add to ${category.name}` : 'Edit item', itemForm(category, fields, current, error.message), member), 422);
     }
     if (id === 'new') {
-      const watch = ensure(await db.from('watches').insert(changes).select('id').single());
-      return redirect(`/watches/${watch!.id}`);
+      const item = ensure(await db.from('items').insert({ category_id: categoryId, title: parsed.title }).select('id').single())!;
+      if (parsed.values.length) ensure(await db.from('item_values').insert(parsed.values.map((v) => ({ ...v, item_id: item.id }))));
+      return redirect(`/c/${categoryId}/${item.id}`);
     }
-    await getWatch(db, id);
-    ensure(await db.from('watches').update(changes).eq('id', id));
-    return redirect(watchPath);
+    await getItem(db, id, categoryId);
+    ensure(await db.from('items').update({ title: parsed.title }).eq('id', id));
+    ensure(await db.from('item_values').delete().eq('item_id', id));
+    if (parsed.values.length) ensure(await db.from('item_values').insert(parsed.values.map((v) => ({ ...v, item_id: id }))));
+    return redirect(base);
   }
 
-  const watch = await getWatch(db, id);
+  const item = await getItem(db, id, categoryId);
   switch (action) {
     case 'journal': {
       const body = value(form, 'body', 12000);
       if (!body) throw new InputError('Write a journal entry before saving.');
-      ensure(await db.from('journal_entries').insert({ watch_id: id, body }));
+      ensure(await db.from('journal_entries').insert({ item_id: id, body }));
       if (request.headers.get('HX-Request') === 'true') {
-        return html(watchJournal(watch, ensure(await getEntries(db, id)) as Entry[], member));
+        return html(itemJournal(categoryId, item, ensure(await getEntries(db, id)) as Entry[], member));
       }
-      return redirect(`${watchPath}#journal`);
+      return redirect(`${base}#journal`);
     }
     case 'delete': {
-      requireOwner(member);
-      const photos = ensure(await db.from('watch_photos').select('path').eq('watch_id', id)) ?? [];
+      const photos = ensure(await db.from('item_photos').select('path').eq('item_id', id)) ?? [];
       if (photos.length) ensure(await db.storage.from('watch-photos').remove(photos.map((photo) => photo.path)));
-      ensure(await db.from('watches').delete().eq('id', id));
-      return redirect('/');
+      ensure(await db.from('items').delete().eq('id', id));
+      return redirect(`/c/${categoryId}`);
     }
     default:
       throw new HttpError(404, 'That action is unavailable.');

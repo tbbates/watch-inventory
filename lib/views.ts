@@ -1,5 +1,5 @@
-import { canEdit, dateLabel, escape as e, purchaseLabel } from './model.ts';
-import type { Entry, Member, Photo, Post, Watch } from './model.ts';
+import { canEdit, dateLabel, displayFieldValue, escape as e } from './model.ts';
+import type { Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member, Post } from './model.ts';
 
 export function page(title: string, content: string, member?: Member | null) {
   return `<!doctype html>
@@ -10,7 +10,7 @@ export function page(title: string, content: string, member?: Member | null) {
 <a class="wordmark" href="/">Zeit Safe</a>
 <nav aria-label="Main navigation">
 ${member ? '<a href="/">Collection</a>' : ''}<a href="/blog">Blog</a>
-${member?.role === 'owner' ? '<a href="/sharing">Sharing</a>' : ''}
+${member?.role === 'owner' ? '<a href="/categories">Categories</a><a href="/sharing">Sharing</a>' : ''}
 ${member ? '<form action="/auth/sign-out" method="post"><button class="text-button">Sign out</button></form>' : '<a href="/sign-in">Sign in</a>'}
 </nav></div></header><main id="main" class="container">${content}</main></body></html>`;
 }
@@ -38,105 +38,156 @@ export function authPage(mode: string, message: string, email: string) {
     ${mode === '/sign-in' ? '<p><a href="/forgot-password">Forgot password?</a></p>' : '<p><a href="/sign-in">Back to sign in</a></p>'}</section>`);
 }
 
-const filterFields = [
-  ['manufacturer', 'Manufacturer'],
-  ['movement_type', 'Movement'],
-  ['dial_color', 'Dial color'],
-  ['case_material', 'Case material'],
-  ['lug_width', 'Lug width (mm)'],
-] as const;
-
-export type FilterOptions = Record<string, (string | number)[]>;
-
 function option(label: string, key: string, selected: string) {
   return `<option value="${e(key)}"${key === selected ? ' selected' : ''}>${e(label)}</option>`;
 }
 
-function photoUrl(photo: Photo) {
-  return `/media/watch/${photo.id}`;
+export function issuePage(status: number, message: string, member?: Member | null) {
+  const title = ({ 401: 'Sign in required', 403: 'Access denied', 404: 'Page not found' } as Record<number, string>)[status] ?? 'Request could not be completed';
+  return page(title, `<section class="auth-panel"><h1>${title}</h1><p>${e(message)}</p>
+    <a href="${status === 401 ? '/sign-in' : '/'}" class="button">${status === 401 ? 'Sign in' : 'Go to collection'}</a></section>`, member);
 }
 
-function watchCard(watch: Watch, photo?: Photo) {
-  return `<a href="/watches/${watch.id}" class="watch-card">
-    <div class="watch-frame">${photo ? `<img src="${photoUrl(photo)}" alt="${e(watch.manufacturer)} ${e(watch.model)}" loading="lazy">` : '<span class="photo-placeholder">No photo</span>'}</div>
-    <div class="watch-caption"><span class="manufacturer">${e(watch.manufacturer)}</span>
-    <h2>${e(watch.model)}</h2>${watch.reference ? `<p class="muted">${e(watch.reference)}</p>` : ''}</div></a>`;
+// ---- Categories (chooser + management) ----
+
+export function categoryGrid(member: Member, categories: Category[]) {
+  return `<div class="page-heading"><h1>My Collection</h1>
+  ${member.role === 'owner' ? '<a class="button secondary" href="/categories">Manage categories</a>' : ''}</div>
+  ${categories.length ? `<div class="category-grid">${categories.map((c) => `<a class="category-card" href="/c/${c.id}">
+    <div class="category-icon">${c.icon_path ? `<img src="/icon/${c.id}" alt="" loading="lazy">` : '<span class="photo-placeholder">No icon</span>'}</div>
+    <h2>${e(c.name)}</h2></a>`).join('')}</div>` :
+    `<div class="empty"><h2>No categories yet</h2>${member.role === 'owner' ? '<a class="button" href="/categories/new">Add a category</a>' : ''}</div>`}`;
 }
 
-function collectionLink(params: URLSearchParams, updates: Record<string, string>, label: string, active = false) {
+export function categoryManage(categories: Category[]) {
+  return `<div class="page-heading"><h1>Manage categories</h1><a class="button" href="/categories/new">New category</a></div>
+  ${categories.length ? `<ul class="admin-list">${categories.map((c) => `<li><a href="/categories/${c.id}">${e(c.name)}</a></li>`).join('')}</ul>`
+    : '<p class="muted">No categories yet.</p>'}`;
+}
+
+const typeChoices: [string, string][] = [
+  ['text', 'Text'], ['number', 'Number'], ['date', 'Date'], ['money', 'Money'], ['boolean', 'Yes/No'], ['select', 'Dropdown'],
+];
+
+export function categoryEditor(category?: Category, fields: CategoryField[] = [], message = '') {
+  if (!category) {
+    return `<p><a href="/categories">Back to categories</a></p><h1>New category</h1>${notice(message, !!message)}
+      <form method="post" action="/categories/new" class="stack">
+      <label>Name<input name="name" maxlength="80" required></label>
+      <button class="button">Create category</button></form>`;
+  }
+  return `<p><a href="/categories">Back to categories</a></p><h1>Edit ${e(category.name)}</h1>${notice(message)}
+    <form method="post" action="/categories/${category.id}" class="inline-actions">
+      <label>Name<input name="name" value="${e(category.name)}" maxlength="80" required></label>
+      <button class="button secondary">Save name</button></form>
+    <section class="section"><h2>Icon</h2>
+      ${category.icon_path ? `<img class="editor-image" src="/icon/${category.id}" alt="Current icon">` : '<p class="muted">No icon yet.</p>'}
+      <form class="upload-form" data-upload="/categories/${category.id}/upload"><label>Upload icon
+        <input type="file" name="photos" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/avif" required></label>
+        <button class="button secondary">Upload</button><progress hidden></progress><p class="upload-status" role="status"></p></form></section>
+    <section class="section"><h2>Fields</h2>
+      ${fields.length ? `<ul class="admin-list">${fields.map((f) => `<li><span>${e(f.label)} <span class="muted">(${e(f.field_type)})</span></span>
+        <form method="post" action="/categories/${category.id}/fields/${f.id}/delete" data-confirm="Remove this field and its values?">
+        <button class="text-button danger">Remove</button></form></li>`).join('')}</ul>` : '<p class="muted">No fields yet.</p>'}
+      <form method="post" action="/categories/${category.id}/fields" class="inline-actions">
+        <label>Label<input name="label" maxlength="80" required></label>
+        <label>Type<select name="field_type">${typeChoices.map(([k, l]) => option(l, k, 'text')).join('')}</select></label>
+        <label>Options (dropdown, comma-separated)<input name="options" maxlength="500"></label>
+        <label class="check"><input type="checkbox" name="required"> Required</label>
+        <button class="button">Add field</button></form></section>
+    <form class="section" method="post" action="/categories/${category.id}/delete" data-confirm="Delete this category and every item in it?">
+      <button class="text-button danger">Delete category</button></form>`;
+}
+
+// ---- Items ----
+
+const photoUrl = (photo: ItemPhoto) => `/media/item/${photo.id}`;
+
+function collectionLink(categoryId: string, params: URLSearchParams, updates: Record<string, string>, label: string, active = false) {
   const updated = new URLSearchParams(params);
   for (const [key, entry] of Object.entries(updates)) updated.set(key, entry);
-  const href = e(`/?${updated}`);
+  const href = e(`/c/${categoryId}?${updated}`);
   return `<a href="${href}" data-hx-get="${href}" data-hx-target="#collection" data-hx-select="#collection" data-hx-swap="outerHTML" data-hx-push-url="true"
     ${active ? ' aria-current="true"' : ''}>${label}</a>`;
 }
 
-export function collection(member: Member, watches: Watch[], photos: Photo[], params: URLSearchParams, options: FilterOptions, total: number, pageNumber: number, pageSize: number) {
+export function itemList(member: Member, category: Category, fields: CategoryField[], items: Item[], values: ItemValue[], photos: ItemPhoto[], params: URLSearchParams, total: number, pageNumber: number, pageSize: number) {
   const table = params.get('view') === 'table';
-  const covers = new Map<string, Photo>();
-  for (const photo of photos) if (!covers.has(photo.watch_id) || photo.is_cover) covers.set(photo.watch_id, photo);
-  const contents = !watches.length ? `<div class="empty"><h2>${total === 0 && !params.get('q') && !filterFields.some(([field]) => params.get(field)) ? 'Start your collection' : 'No matching watches'}</h2>
-      ${canEdit(member) ? '<a class="button" href="/watches/new">Add a watch</a>' : ''}</div>` :
-    table ? `<div class="table-wrap"><table><thead><tr><th>Watch</th><th>Reference</th><th>Serial number</th><th>Purchased</th><th>Price</th><th>Lug width</th></tr></thead>
-      <tbody>${watches.map((watch) => `<tr><td><a href="/watches/${watch.id}">${e(watch.manufacturer)} ${e(watch.model)}</a></td>
-      <td>${e(watch.reference)}</td><td>${e(watch.serial_number)}</td><td>${watch.purchase_date ? dateLabel(watch.purchase_date) : ''}</td>
-      <td>${e(purchaseLabel(watch))}</td><td>${watch.lug_width ? `${e(watch.lug_width)} mm` : ''}</td></tr>`).join('')}</tbody></table></div>` :
-    `<div class="gallery">${watches.map((watch) => watchCard(watch, covers.get(watch.id))).join('')}</div>`;
+  const byItem = new Map<string, Map<string, ItemValue>>();
+  for (const v of values) {
+    if (!byItem.has(v.item_id!)) byItem.set(v.item_id!, new Map());
+    byItem.get(v.item_id!)!.set(v.field_id, v);
+  }
+  const covers = new Map<string, ItemPhoto>();
+  for (const p of photos) if (!covers.has(p.item_id) || p.is_cover) covers.set(p.item_id, p);
+  const editable = canEdit(member, category.id);
+  const addButton = editable ? `<a class="button" href="/c/${category.id}/new">Add to ${e(category.name)}</a>` : '';
+
+  const contents = !items.length
+    ? `<div class="empty"><h2>${total === 0 && !params.get('q') ? `No items in ${e(category.name)} yet` : 'No matching items'}</h2>${addButton}</div>`
+    : table
+      ? `<div class="table-wrap"><table><thead><tr><th>Name</th>${fields.map((f) => `<th>${e(f.label)}</th>`).join('')}</tr></thead>
+        <tbody>${items.map((item) => `<tr><td><a href="/c/${category.id}/${item.id}">${e(item.title)}</a></td>
+        ${fields.map((f) => `<td>${e(displayFieldValue(f, byItem.get(item.id)?.get(f.id)))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+      : `<div class="gallery">${items.map((item) => {
+        const cover = covers.get(item.id);
+        return `<a href="/c/${category.id}/${item.id}" class="watch-card"><div class="watch-frame">${cover
+          ? `<img src="${photoUrl(cover)}" alt="${e(item.title)}" loading="lazy">` : '<span class="photo-placeholder">No photo</span>'}</div>
+          <div class="watch-caption"><h2>${e(item.title)}</h2></div></a>`;
+      }).join('')}</div>`;
   const pages = Math.ceil(total / pageSize);
 
-  return `<div class="page-heading"><h1>My Collection</h1>
-  ${canEdit(member) ? '<a class="button" href="/watches/new">Add a watch</a>' : ''}</div>
+  return `<div class="page-heading"><h1>${e(category.name)}</h1>${addButton}</div>
   <section id="collection" data-hx-history="false">
-  <form class="filters" action="/" method="get" data-hx-get="/" data-hx-target="#collection" data-hx-select="#collection"
+  <form class="filters" action="/c/${category.id}" method="get" data-hx-get="/c/${category.id}" data-hx-target="#collection" data-hx-select="#collection"
     data-hx-swap="outerHTML" data-hx-push-url="true">
     <input type="hidden" name="view" value="${table ? 'table' : 'gallery'}">
-    <label class="search">Search <input type="search" name="q" value="${e(params.get('q'))}" placeholder="Model, reference, or serial number"></label>
-    ${filterFields.map(([key, label]) => {
-      const selected = params.get(key) || '';
-      const entries = [...new Set([...(options[key] ?? []).map(String), ...(selected ? [selected] : [])])];
-      return `<label>${label}<select name="${key}">${option('Any', '', selected)}${entries.map((entry) => option(entry, entry, selected)).join('')}</select></label>`;
-    }).join('')}
-    <label>Sort by <select name="sort">
-      ${[['Recently added', 'recent'], ['Manufacturer', 'manufacturer'], ['Model', 'model'], ['Purchase date', 'date'], ['Purchase price', 'price']]
-        .map(([label, key]) => option(label, key, params.get('sort') ?? 'recent')).join('')}
-    </select></label>
-    <div class="filter-actions"><button class="button secondary">Apply</button><a href="/">Clear</a></div>
-  </form><div class="collection-toolbar"><p>${total} ${total === 1 ? 'watch' : 'watches'}</p><div class="view-switch">
-    ${collectionLink(params, { view: 'gallery' }, 'Gallery', !table)}${collectionLink(params, { view: 'table' }, 'Table', table)}
+    <label class="search">Search <input type="search" name="q" value="${e(params.get('q'))}" placeholder="Name"></label>
+    <label>Sort by <select name="sort">${[['Recently added', 'recent'], ['Name', 'title']]
+      .map(([label, key]) => option(label, key, params.get('sort') ?? 'recent')).join('')}</select></label>
+    <div class="filter-actions"><button class="button secondary">Apply</button><a href="/c/${category.id}">Clear</a></div>
+  </form><div class="collection-toolbar"><p>${total} ${total === 1 ? 'item' : 'items'}</p><div class="view-switch">
+    ${collectionLink(category.id, params, { view: 'gallery' }, 'Gallery', !table)}${collectionLink(category.id, params, { view: 'table' }, 'Table', table)}
   </div></div>
   ${contents}
-  ${pages > 1 ? `<nav class="pagination" aria-label="Collection pages">
-    ${pageNumber > 1 ? collectionLink(params, { page: String(pageNumber - 1) }, 'Previous') : ''}
+  ${pages > 1 ? `<nav class="pagination" aria-label="Item pages">
+    ${pageNumber > 1 ? collectionLink(category.id, params, { page: String(pageNumber - 1) }, 'Previous') : ''}
     <span>Page ${pageNumber} of ${pages}</span>
-    ${pageNumber < pages ? collectionLink(params, { page: String(pageNumber + 1) }, 'Next') : ''}
+    ${pageNumber < pages ? collectionLink(category.id, params, { page: String(pageNumber + 1) }, 'Next') : ''}
   </nav>` : ''}
   </section>`;
 }
 
-const watchFields = [
-  ['manufacturer', 'Manufacturer', 'text'], ['model', 'Model', 'text'],
-  ['reference', 'Reference number', 'text'], ['serial_number', 'Serial number', 'text'],
-  ['dial_color', 'Dial color', 'text'], ['case_material', 'Case material', 'text'],
-  ['movement_type', 'Movement type', 'text'], ['caliber', 'Caliber', 'text'],
-  ['lug_width', 'Lug width (mm)', 'number'], ['purchase_date', 'Purchase date', 'date'],
-  ['purchase_price', 'Purchase price', 'number'], ['currency', 'Currency', 'text'],
-] as const;
+function fieldInput(field: CategoryField, v?: ItemValue) {
+  const id = field.id;
+  if (field.field_type === 'boolean') {
+    return `<label class="check"><input type="checkbox" name="${id}"${v?.value_bool ? ' checked' : ''}> ${e(field.label)}</label>`;
+  }
+  if (field.field_type === 'select') {
+    return `<label>${e(field.label)}<select name="${id}"${field.required ? ' required' : ''}>${option('—', '', v?.value_text ?? '')}
+      ${(field.options ?? []).map((o) => option(o, o, v?.value_text ?? '')).join('')}</select></label>`;
+  }
+  if (field.field_type === 'money') {
+    return `<label>${e(field.label)}<input type="number" name="${id}" value="${e(v?.value_number ?? '')}" step="0.01" min="0" inputmode="decimal"${field.required ? ' required' : ''}></label>
+      <label>${e(field.label)} currency<input name="${id}_currency" value="${e(v?.value_currency ?? 'USD')}" maxlength="3"></label>`;
+  }
+  const type = field.field_type === 'number' ? 'number' : field.field_type === 'date' ? 'date' : 'text';
+  const raw = field.field_type === 'number' ? v?.value_number : field.field_type === 'date' ? v?.value_date : v?.value_text;
+  return `<label>${e(field.label)}<input type="${type}" name="${id}" value="${e(raw ?? '')}"
+    ${type === 'number' ? 'step="0.01" min="0" inputmode="decimal"' : ''} ${type === 'text' ? 'maxlength="10000"' : ''}${field.required ? ' required' : ''}></label>`;
+}
 
-export function watchForm(watch: Partial<Watch> | null, options: FilterOptions, message = '') {
-  const action = watch?.id ? `/watches/${watch.id}/edit` : '/watches/new';
-  return `<p><a href="${watch?.id ? `/watches/${watch.id}` : '/'}">${watch?.id ? 'Back to watch' : 'Back to collection'}</a></p>
-    <h1>${watch?.id ? 'Edit watch' : 'Add a watch'}</h1>${notice(message, true)}
+export function itemForm(category: Category, fields: CategoryField[], current?: { item: Item; values: ItemValue[] }, message = '') {
+  const item = current?.item;
+  const byField = new Map((current?.values ?? []).map((v) => [v.field_id, v]));
+  const action = item?.id ? `/c/${category.id}/${item.id}/edit` : `/c/${category.id}/new`;
+  const back = item?.id ? `/c/${category.id}/${item.id}` : `/c/${category.id}`;
+  return `<p><a href="${back}">${item?.id ? 'Back to item' : `Back to ${e(category.name)}`}</a></p>
+    <h1>${item?.id ? 'Edit item' : `Add to ${e(category.name)}`}</h1>${notice(message, !!message)}
     <form method="post" action="${action}" class="edit-form">
-      ${watchFields.map(([key, label, type]) => {
-        const list = options[key]?.length > 0;
-        return `<label>${label}<input type="${type}" name="${key}" value="${e(watch?.[key] ?? (key === 'currency' ? 'USD' : ''))}"
-          ${key === 'manufacturer' || key === 'model' ? 'required' : ''}
-          ${type === 'number' ? 'step="0.01" min="0" inputmode="decimal"' : ''}
-          ${type === 'text' ? `maxlength="${key === 'currency' ? 3 : 160}"` : ''}
-          ${list ? `list="options-${key}"` : ''}></label>
-          ${list ? `<datalist id="options-${key}">${options[key].map((entry) => `<option value="${e(entry)}"></option>`).join('')}</datalist>` : ''}`;
-      }).join('')}
-      <div class="span-all"><button class="button">Save watch</button></div>
+      <label>Name<input name="title" value="${e(item?.title ?? '')}" maxlength="160" required></label>
+      ${fields.map((f) => fieldInput(f, byField.get(f.id))).join('')}
+      <div class="span-all"><button class="button">Save item</button></div>
     </form>`;
 }
 
@@ -147,22 +198,17 @@ function photoUpload(endpoint: string, multiple: boolean) {
     <noscript>Enable JavaScript to upload photos.</noscript></form>`;
 }
 
-function photoActions(watch: Watch, photo: Photo) {
-  return `<div class="inline-actions"><form method="post" action="/watches/${watch.id}/photos/${photo.id}/cover">
+function photoActions(categoryId: string, item: Item, photo: ItemPhoto) {
+  return `<div class="inline-actions"><form method="post" action="/c/${categoryId}/${item.id}/photos/${photo.id}/cover">
     <button class="text-button" ${photo.is_cover ? 'disabled' : ''}>${photo.is_cover ? 'Cover photo' : 'Set as cover'}</button></form>
-    <form method="post" action="/watches/${watch.id}/photos/${photo.id}/remove" data-confirm="Remove this photo?">
+    <form method="post" action="/c/${categoryId}/${item.id}/photos/${photo.id}/remove" data-confirm="Remove this photo?">
     <button class="text-button">Remove</button></form></div>`;
 }
 
-function specList(values: [string, unknown][]) {
-  return `<dl class="specs">${values.filter(([, entry]) => entry !== null && entry !== '').map(([key, entry]) =>
-    `<div><dt>${key}</dt><dd>${e(entry)}</dd></div>`).join('')}</dl>`;
-}
-
-export function watchJournal(watch: Watch, entries: Entry[], member: Member) {
+export function itemJournal(categoryId: string, item: Item, entries: Entry[], member: Member) {
   return `<section class="section" id="journal"><h2>Journal</h2>
-    ${canEdit(member) ? `<form method="post" action="/watches/${watch.id}/journal" class="stack"
-      data-hx-post="/watches/${watch.id}/journal" data-hx-target="#journal" data-hx-swap="outerHTML">
+    ${canEdit(member, item.category_id) ? `<form method="post" action="/c/${categoryId}/${item.id}/journal" class="stack"
+      data-hx-post="/c/${categoryId}/${item.id}/journal" data-hx-target="#journal" data-hx-swap="outerHTML">
       <label>New entry<textarea name="body" required maxlength="12000" rows="4"></textarea></label>
       <button class="button">Add entry</button></form>` : ''}
     ${entries.length ? `<ol class="journal-list">${entries.map((entry) => `<li><time datetime="${e(entry.created_at)}">${dateLabel(entry.created_at)}</time>
@@ -170,31 +216,54 @@ export function watchJournal(watch: Watch, entries: Entry[], member: Member) {
       '<p class="muted">No journal entries yet.</p>'}</section>`;
 }
 
-export function watchDetail(watch: Watch, photos: Photo[], entries: Entry[], member: Member, message = '') {
-  return `<p><a href="/">Back to collection</a></p>${notice(message)}
+export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], member: Member, message = '') {
+  const byField = new Map(values.map((v) => [v.field_id, v]));
+  const editable = canEdit(member, category.id);
+  const specs = fields.map((f) => [f.label, displayFieldValue(f, byField.get(f.id))] as const).filter(([, val]) => val !== '');
+  return `<p><a href="/c/${category.id}">Back to ${e(category.name)}</a></p>${notice(message)}
   <div class="detail-layout">
     <div><div class="detail-photos">${photos.length ? photos.map((photo) => `<figure>
       <a href="${photoUrl(photo)}" target="_blank" rel="noopener"><img src="${photoUrl(photo)}" alt="${e(photo.filename)}"></a>
-      ${canEdit(member) ? photoActions(watch, photo) : ''}</figure>`).join('') : '<div class="watch-frame"><span class="photo-placeholder">No photo</span></div>'}</div>
-      ${canEdit(member) ? photoUpload(`/watches/${watch.id}/upload`, true) : ''}
-    </div><div><p class="manufacturer">${e(watch.manufacturer)}</p><h1>${e(watch.model)}</h1>
-      ${canEdit(member) ? `<p><a class="button secondary" href="/watches/${watch.id}/edit">Edit watch</a></p>` : ''}
-      <h2>Specifications</h2>${specList([['Reference', watch.reference], ['Dial color', watch.dial_color],
-        ['Case material', watch.case_material], ['Movement', watch.movement_type], ['Caliber', watch.caliber],
-        ['Lug width', watch.lug_width ? `${watch.lug_width} mm` : null]])}
-      <h2>Ownership</h2>${specList([['Serial number', watch.serial_number], ['Purchase date', watch.purchase_date ? dateLabel(watch.purchase_date) : null],
-        ['Purchase price', purchaseLabel(watch)]])}
+      ${editable ? photoActions(category.id, item, photo) : ''}</figure>`).join('') : '<div class="watch-frame"><span class="photo-placeholder">No photo</span></div>'}</div>
+      ${editable ? photoUpload(`/c/${category.id}/${item.id}/upload`, true) : ''}
+    </div><div><p class="manufacturer">${e(category.name)}</p><h1>${e(item.title)}</h1>
+      ${editable ? `<p><a class="button secondary" href="/c/${category.id}/${item.id}/edit">Edit item</a></p>` : ''}
+      ${specs.length ? `<h2>Details</h2><dl class="specs">${specs.map(([k, val]) => `<div><dt>${e(k)}</dt><dd>${e(val)}</dd></div>`).join('')}</dl>` : ''}
     </div>
-  </div>${watchJournal(watch, entries, member)}
-  ${member.role === 'owner' ? `<form class="section" method="post" action="/watches/${watch.id}/delete" data-confirm="Permanently delete this watch and its journal and photos?">
-    <button class="text-button danger">Permanently delete watch</button></form>` : ''}`;
+  </div>${itemJournal(category.id, item, entries, member)}
+  ${editable ? `<form class="section" method="post" action="/c/${category.id}/${item.id}/delete" data-confirm="Permanently delete this item and its journal and photos?">
+    <button class="text-button danger">Permanently delete item</button></form>` : ''}`;
 }
 
-export function issuePage(status: number, message: string, member?: Member | null) {
-  const title = ({ 401: 'Sign in required', 403: 'Access denied', 404: 'Page not found' } as Record<number, string>)[status] ?? 'Request could not be completed';
-  return page(title, `<section class="auth-panel"><h1>${title}</h1><p>${e(message)}</p>
-    <a href="${status === 401 ? '/sign-in' : '/'}" class="button">${status === 401 ? 'Sign in' : 'Go to collection'}</a></section>`, member);
+// ---- Sharing (per-category roles) ----
+
+export type Person = { user_id?: string; email: string; grants: Record<string, 'editor' | 'viewer'> };
+
+function grantSelects(categories: Category[], grants: Record<string, string>) {
+  return `<div class="grant-grid">${categories.map((c) => `<label>${e(c.name)}
+    <select name="role_${c.id}">${option('None', 'none', grants[c.id] ?? 'none')}${option('Viewer', 'viewer', grants[c.id] ?? 'none')}${option('Editor', 'editor', grants[c.id] ?? 'none')}</select></label>`).join('')}</div>`;
 }
+
+export function sharing(member: Member, people: Person[], invites: Person[], categories: Category[], signup: string, message: string) {
+  return `<div class="page-heading"><h1>Sharing</h1><a class="button secondary" href="/export">Download collection</a></div>${notice(message)}
+    <section class="section"><h2>Invite someone</h2><form action="/sharing/invite" method="post" class="stack">
+      <label>Email<input name="email" type="email" required maxlength="254"></label>
+      ${grantSelects(categories, {})}
+      <button class="button">Create invitation</button></form>
+      <p>After creating an invitation, share this link with the recipient. They must sign up with the invited email.</p>
+      <p><a href="${e(signup)}">${e(signup)}</a></p>
+    </section>
+    <section class="section"><h2>Members</h2><ul class="admin-list">${people.map((p) => `<li><span>${e(p.email)}</span>
+      ${p.user_id === member.user_id ? '<span>Owner</span>' : `<form class="stack" method="post" action="/sharing/member/${p.user_id}/roles">
+        ${grantSelects(categories, p.grants)}<div class="inline-actions"><button class="text-button">Save access</button></div></form>
+        <form method="post" action="/sharing/member/${p.user_id}/revoke" data-confirm="Revoke this member’s access?"><button class="text-button danger">Revoke</button></form>`}</li>`).join('')}</ul></section>
+    ${invites.length ? `<section class="section"><h2>Pending invitations</h2><ul class="admin-list">${invites.map((p) => `<li><span>${e(p.email)}</span>
+      <span>${e(categories.filter((c) => p.grants[c.id]).map((c) => `${c.name}: ${p.grants[c.id]}`).join(', ') || 'no access')}</span>
+      <form method="post" action="/sharing/cancel"><input type="hidden" name="email" value="${e(p.email)}">
+      <button class="text-button">Cancel invitation</button></form></li>`).join('')}</ul></section>` : ''}`;
+}
+
+// ---- Blog ----
 
 export function blogIndex(posts: Post[], member: Member | null) {
   return `<div class="page-heading"><h1>Blog</h1>${member?.role === 'owner' ? '<a href="/blog/manage" class="button secondary">Manage posts</a>' : ''}</div>
@@ -209,7 +278,7 @@ export function blogPost(post: Post, preview = false) {
   return `<article class="article"><p><a href="${preview ? '/blog/manage' : '/blog'}">${preview ? 'Back to posts' : 'All posts'}</a></p>
     ${preview ? '<p class="notice">Preview</p>' : ''}
     <header><h1>${e(post.title)}</h1>${post.published_at ? `<time datetime="${e(post.published_at)}">${dateLabel(post.published_at)}</time>` : ''}</header>
-    ${post.image_path ? `<img class="article-image" src="/media/blog/${post.id}" alt="Watch featured in ${e(post.title)}">` : ''}
+    ${post.image_path ? `<img class="article-image" src="/media/blog/${post.id}" alt="Image for ${e(post.title)}">` : ''}
     <div class="article-body prose">${e(post.body)}</div>
     ${!preview && post.discussion_enabled && configured ? `<details class="discussion" data-utterances-repo="${e(repo)}" data-utterances-term="${e(post.slug)}">
     <summary>Discussion</summary><div class="discussion-embed"></div></details>` : ''}
@@ -222,14 +291,14 @@ export function blogAdmin(posts: Post[]) {
     <span>${post.published_at ? 'Published' : 'Draft'}</span></li>`).join('')}</ul>` : '<p class="muted">No drafts yet.</p>'}`;
 }
 
-export function blogForm(post?: Post, watches: Pick<Watch, 'id' | 'manufacturer' | 'model'>[] = [], message = '') {
+export function blogForm(post?: Post, items: { id: string; label: string }[] = [], message = '') {
   return `<p><a href="/blog/manage">Back to posts</a></p><h1>${post ? 'Edit post' : 'New post'}</h1>${notice(message)}
     <form class="stack editor" method="post" action="/blog/manage/${post?.id ?? 'new'}">
     <label>Title<input name="title" value="${e(post?.title)}" maxlength="160" required></label>
     <label>URL slug<input name="slug" value="${e(post?.slug)}" maxlength="120" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="Generated from the title if left blank"></label>
     <label>Post<textarea name="body" rows="14" maxlength="100000" required>${e(post?.body)}</textarea></label>
-    <label>Associated watch <select name="watch_id">${option('None', '', post?.watch_id ?? '')}${watches.map((watch) =>
-      option(`${watch.manufacturer} ${watch.model}`, watch.id, post?.watch_id ?? '')).join('')}</select></label>
+    <label>Associated item <select name="item_id">${option('None', '', post?.item_id ?? '')}${items.map((item) =>
+      option(item.label, item.id, post?.item_id ?? '')).join('')}</select></label>
     <label class="check"><input type="checkbox" name="discussion_enabled"${post?.discussion_enabled ? ' checked' : ''}> Enable discussion</label>
     <div class="inline-actions"><button class="button" name="intent" value="save">${post?.published_at ? 'Save changes' : 'Save draft'}</button>
       ${post ? `<a href="/blog/manage/${post.id}/preview">Preview</a>
@@ -240,22 +309,4 @@ export function blogForm(post?: Post, watches: Pick<Watch, 'id' | 'manufacturer'
       ${post.image_path ? `<img class="editor-image" src="/media/blog/${post.id}" alt="Current blog image">
         <form method="post" action="/blog/manage/${post.id}/remove-image"><button class="text-button">Remove image</button></form>` : ''}
       ${photoUpload(`/blog/manage/${post.id}/upload`, false)}</section>` : ''}`;
-}
-
-export function sharing(member: Member, members: Member[], invites: { email: string; role: string }[], signup: string, message: string) {
-  const role = (selected: string) => `<select name="role" aria-label="Access level">${option('Viewer', 'viewer', selected)}${option('Editor', 'editor', selected)}</select>`;
-  return `<div class="page-heading"><h1>Sharing</h1><a class="button secondary" href="/export">Download collection</a></div>${notice(message)}
-    <section class="section"><h2>Invite someone</h2><form action="/sharing/invite" method="post" class="inline-actions">
-      <label>Email<input name="email" type="email" required maxlength="254"></label><label>Access${role('viewer')}</label>
-      <button class="button">Create invitation</button></form>
-      <p>After creating an invitation, share this link with the recipient. They must sign up with the invited email.</p>
-      <p><a href="${e(signup)}">${e(signup)}</a></p>
-    </section>
-    <section class="section"><h2>Members</h2><ul class="admin-list">${members.map((entry) => `<li><span>${e(entry.email)}</span>
-      ${entry.user_id === member.user_id ? '<span>Owner</span>' : `<div class="inline-actions">
-        <form class="inline-actions" method="post" action="/sharing/member/${entry.user_id}/role">${role(entry.role)}<button class="text-button">Save role</button></form>
-        <form method="post" action="/sharing/member/${entry.user_id}/revoke" data-confirm="Revoke this member’s access?"><button class="text-button danger">Revoke</button></form></div>`}</li>`).join('')}</ul></section>
-    ${invites.length ? `<section class="section"><h2>Pending invitations</h2><ul class="admin-list">${invites.map((entry) => `<li><span>${e(entry.email)}</span>
-      <span>${e(entry.role)}</span><form method="post" action="/sharing/cancel"><input type="hidden" name="email" value="${e(entry.email)}">
-      <button class="text-button">Cancel invitation</button></form></li>`).join('')}</ul></section>` : ''}`;
 }
