@@ -41,13 +41,21 @@ export async function categoriesPost(db: Database, member: Member, parts: string
     return redirect(`/categories/${created.id}?message=Category+created.+Add+its+fields.`);
   }
   if (!uuid(id)) throw new HttpError(404, 'This category could not be found.');
-  await getCategory(db, id);
+  const category = await getCategory(db, id);
 
   if (!action) {
     const name = value(form, 'name', 80);
     if (!name) throw new InputError('Enter a category name.');
-    ensure(await db.from('categories').update({ name }).eq('id', id));
+    ensure(await db.from('categories').update({ name, hide_name: form.has('hide_name') }).eq('id', id));
     return redirect(`/categories/${id}?message=Saved.`);
+  }
+  if (action === 'remove-icon') {
+    if (category.icon_path) {
+      ensure(await db.from('categories').update({ icon_path: null }).eq('id', id));
+      const cleanup = await db.storage.from('category-icons').remove([category.icon_path]);
+      if (cleanup.error) console.error('Could not remove the category icon file.');
+    }
+    return redirect(`/categories/${id}?message=Icon+removed.`);
   }
   if (action === 'delete') {
     ensure(await db.from('categories').delete().eq('id', id));

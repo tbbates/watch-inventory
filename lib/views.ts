@@ -56,9 +56,12 @@ export function issuePage(status: number, message: string, member?: Member | nul
 export function categoryGrid(member: Member, categories: Category[]) {
   return `<div class="page-heading"><h1>My Collection</h1>
   ${member.role === 'owner' ? '<a class="button secondary" href="/categories">Manage categories</a>' : ''}</div>
-  ${categories.length ? `<div class="category-grid">${categories.map((c) => `<a class="category-card" href="/c/${c.id}">
-    ${c.icon_path ? `<div class="category-icon"><img src="/icon/${c.id}" alt="" loading="lazy"></div>` : ''}
-    <h2>${e(c.name)}</h2></a>`).join('')}</div>` :
+  ${categories.length ? `<div class="category-grid">${categories.map((c) => {
+    const iconOnly = c.hide_name && c.icon_path;
+    return `<a class="category-card" href="/c/${c.id}"${iconOnly ? ` aria-label="${e(c.name)}"` : ''}>
+    ${c.icon_path ? `<div class="category-icon"><img src="/icon/${c.id}" alt="${iconOnly ? e(c.name) : ''}" loading="lazy"></div>` : ''}
+    ${iconOnly ? '' : `<h2>${e(c.name)}</h2>`}</a>`;
+  }).join('')}</div>` :
     `<div class="empty"><h2>No categories yet</h2>${member.role === 'owner' ? '<a class="button" href="/categories/new">Add a category</a>' : ''}</div>`}`;
 }
 
@@ -82,9 +85,12 @@ export function categoryEditor(category?: Category, fields: CategoryField[] = []
   return `<p><a href="/categories">Back to categories</a></p><h1>Edit ${e(category.name)}</h1>${notice(message)}
     <form method="post" action="/categories/${category.id}" class="inline-actions">
       <label>Name<input name="name" value="${e(category.name)}" maxlength="80" required></label>
-      <button class="button secondary">Save name</button></form>
+      ${category.icon_path ? `<label class="check"><input type="checkbox" name="hide_name"${category.hide_name ? ' checked' : ''}> Show only the icon</label>` : ''}
+      <button class="button secondary">Save</button></form>
     <section class="section"><h2>Icon</h2>
-      ${category.icon_path ? `<img class="editor-image" src="/icon/${category.id}" alt="Current icon">` : '<p class="muted">No icon yet.</p>'}
+      ${category.icon_path ? `<img class="editor-image" src="/icon/${category.id}" alt="Current icon">
+        <form method="post" action="/categories/${category.id}/remove-icon" data-confirm="Remove this icon?"><button class="text-button danger">Remove icon</button></form>`
+        : '<p class="muted">No icon yet.</p>'}
       <form class="upload-form" data-upload="/categories/${category.id}/upload"><label>Upload icon
         <input type="file" name="photos" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/avif" required></label>
         <button class="button secondary">Upload</button><progress hidden></progress><p class="upload-status" role="status"></p></form></section>

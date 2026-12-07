@@ -2,7 +2,7 @@ export type Role = 'owner' | 'member';
 export type Member = { user_id: string; email: string; role: Role; access: Record<string, 'editor' | 'viewer'> };
 
 export type FieldType = 'text' | 'number' | 'date' | 'money' | 'boolean' | 'select';
-export type Category = { id: string; name: string; icon_path: string | null; position: number };
+export type Category = { id: string; name: string; icon_path: string | null; hide_name: boolean; position: number };
 export type CategoryField = {
   id: string; category_id: string; label: string; field_type: FieldType;
   options: string[] | null; position: number; required: boolean;
