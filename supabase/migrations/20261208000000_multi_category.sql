@@ -70,9 +70,9 @@ create table public.invite_categories (
 alter table public.journal_entries add column item_id uuid references public.items (id) on delete cascade;
 alter table public.blog_posts add column item_id uuid references public.items (id) on delete set null;
 
--- 3. members.role widens to owner|member.
+-- 3. members.role: drop the old check now; add the owner|member check in step 6,
+-- after existing editor/viewer rows are converted (so the check validates cleanly).
 alter table public.members drop constraint members_role_check;
-alter table public.members add constraint members_role_check check (role in ('owner', 'member'));
 
 -- 4. Seed categories and fields.
 insert into public.categories (name, position) values
@@ -139,6 +139,7 @@ insert into public.member_categories (user_id, category_id, role)
 select m.user_id, c.id, m.role from public.members m cross join public.categories c
 where m.role in ('editor', 'viewer');
 update public.members set role = 'member' where role in ('editor', 'viewer');
+alter table public.members add constraint members_role_check check (role in ('owner', 'member'));
 
 insert into public.invite_categories (email, category_id, role)
 select i.email, c.id, i.role from public.collection_invites i cross join public.categories c;
@@ -156,6 +157,11 @@ drop policy watch_objects_read on storage.objects;
 drop policy watch_objects_upload on storage.objects;
 drop policy watch_objects_edit on storage.objects;
 drop policy watch_objects_delete on storage.objects;
+-- Blog storage policies depend on the published view (which depends on
+-- discord_channel_id) and on collection_role(); drop them before those objects.
+drop policy blog_objects_published on storage.objects;
+drop policy blog_objects_owner on storage.objects;
+drop view if exists public.published_blog_posts;
 
 -- 8. Drop legacy columns, tables, and functions.
 alter table public.journal_entries drop column watch_id;
@@ -290,8 +296,8 @@ create policy member_categories_owner on public.member_categories for all to aut
 create policy invite_categories_owner on public.invite_categories for all to authenticated
   using ((select watch_inventory_private.is_owner())) with check ((select watch_inventory_private.is_owner()));
 
--- 12. Rebuild the published blog view without discord_channel_id.
-drop view public.published_blog_posts;
+-- 12. Rebuild the published blog view without discord_channel_id (dropped in step 7).
+drop view if exists public.published_blog_posts;
 create view public.published_blog_posts with (security_barrier = true) as
   select id, slug, title, body, published_at, discussion_enabled, image_path
   from public.blog_posts where published_at <= now();
@@ -365,3 +371,18 @@ create policy icon_objects_read on storage.objects for select to authenticated
 create policy icon_objects_owner on storage.objects for all to authenticated
   using (bucket_id = 'category-icons' and (select watch_inventory_private.is_owner()))
   with check (bucket_id = 'category-icons' and (select watch_inventory_private.is_owner()));
+
+-- Recreate the blog-photos storage policies dropped in step 7, now using is_owner().
+create policy blog_objects_published on storage.objects for select to anon, authenticated
+  using (
+    bucket_id = 'blog-photos'
+    and (select current_setting('storage.operation', true)) in (
+      'storage.object.get_authenticated', 'object.get_authenticated'
+    )
+    and exists (
+      select 1 from public.published_blog_posts where image_path = storage.objects.name
+    )
+  );
+create policy blog_objects_owner on storage.objects for all to authenticated
+  using (bucket_id = 'blog-photos' and (select watch_inventory_private.is_owner()))
+  with check (bucket_id = 'blog-photos' and (select watch_inventory_private.is_owner()));
