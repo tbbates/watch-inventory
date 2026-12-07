@@ -3,7 +3,7 @@ import { blogGet, blogSave } from '../../lib/blog.ts';
 import { categoriesGet, categoriesPost } from '../../lib/categories.ts';
 import { categoryList, chooser, itemGet, itemPost } from '../../lib/collection.ts';
 import { assertOrigin, currentMember, database, html, HttpError, noCache, redirect, requireMember } from '../../lib/http.ts';
-import { exportCollection, iconGet, photoAction, photoGet, upload } from '../../lib/media.ts';
+import { exportCollection, iconGet, photoAction, photoGet, photosRemove, upload } from '../../lib/media.ts';
 import { InputError, uuid } from '../../lib/model.ts';
 import { sharingGet, sharingPost } from '../../lib/sharing.ts';
 import { issuePage } from '../../lib/views.ts';
@@ -75,6 +75,7 @@ export async function POST(request: Request) {
     }
     if (section === 'c' && uuid(p1)) {
       if (uuid(p2) && p3 === 'upload') return await upload(db, member, 'item', p2, form);
+      if (uuid(p2) && p3 === 'photos' && p4 === 'remove') return await photosRemove(db, member, p1, p2, form);
       if (uuid(p2) && p3 === 'photos' && uuid(p4)) return await photoAction(db, member, p1, p2, p4, p5);
       if (p2 === 'new' || uuid(p2)) return await itemPost(db, member, p1, p2, p3, form, request);
     }

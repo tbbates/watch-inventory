@@ -83,13 +83,14 @@ export function categoryEditor(category?: Category, fields: CategoryField[] = []
       <button class="button">Create category</button></form>`;
   }
   return `<p><a href="/categories">Back to categories</a></p><h1>Edit ${e(category.name)}</h1>${notice(message)}
-    <form method="post" action="/categories/${category.id}" class="inline-actions">
+    <form method="post" action="/categories/${category.id}" class="stack category-settings">
       <label>Name<input name="name" value="${e(category.name)}" maxlength="80" required></label>
-      ${category.icon_path ? `<label class="check"><input type="checkbox" name="hide_name"${category.hide_name ? ' checked' : ''}> Show only the icon</label>` : ''}
+      <label class="check"><input type="checkbox" name="hide_name"${category.hide_name && category.icon_path ? ' checked' : ''}${category.icon_path ? '' : ' disabled'}> Show only the icon (hide the name on the collection)</label>
+      ${category.icon_path ? '' : '<p class="muted">Upload an icon below to turn this on.</p>'}
       <button class="button secondary">Save</button></form>
     <section class="section"><h2>Icon</h2>
-      ${category.icon_path ? `<img class="editor-image" src="/icon/${category.id}" alt="Current icon">
-        <form method="post" action="/categories/${category.id}/remove-icon" data-confirm="Remove this icon?"><button class="text-button danger">Remove icon</button></form>`
+      ${category.icon_path ? `<div class="icon-preview"><img class="editor-image" src="/icon/${category.id}" alt="Current icon">
+        <form method="post" action="/categories/${category.id}/remove-icon" data-confirm="Remove this icon?"><button class="photo-x" aria-label="Remove icon">&times;</button></form></div>`
         : '<p class="muted">No icon yet.</p>'}
       <form class="upload-form" data-upload="/categories/${category.id}/upload"><label>Upload icon
         <input type="file" name="photos" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/avif" required></label>
@@ -208,10 +209,12 @@ function photoUpload(endpoint: string, multiple: boolean) {
 }
 
 function photoActions(categoryId: string, item: Item, photo: ItemPhoto) {
-  return `<div class="inline-actions"><form method="post" action="/c/${categoryId}/${item.id}/photos/${photo.id}/cover">
-    <button class="text-button" ${photo.is_cover ? 'disabled' : ''}>${photo.is_cover ? 'Cover photo' : 'Set as cover'}</button></form>
-    <form method="post" action="/c/${categoryId}/${item.id}/photos/${photo.id}/remove" data-confirm="Remove this photo?">
-    <button class="text-button">Remove</button></form></div>`;
+  const base = `/c/${categoryId}/${item.id}/photos/${photo.id}`;
+  return `<input class="photo-pick" type="checkbox" name="photo" value="${photo.id}" form="bulk-remove" aria-label="Select photo">
+    <form class="photo-remove" method="post" action="${base}/remove" data-confirm="Remove this photo?">
+      <button class="photo-x" aria-label="Remove photo">&times;</button></form>
+    <form class="photo-cover" method="post" action="${base}/cover">
+      <button class="text-button" ${photo.is_cover ? 'disabled' : ''}>${photo.is_cover ? 'Cover photo' : 'Set as cover'}</button></form>`;
 }
 
 export function itemJournal(categoryId: string, item: Item, entries: Entry[], member: Member) {
@@ -231,9 +234,11 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
   const specs = fields.map((f) => [f.label, displayFieldValue(f, byField.get(f.id))] as const).filter(([, val]) => val !== '');
   return `<p><a href="/c/${category.id}">Back to ${e(category.name)}</a></p>${notice(message)}
   <div class="detail-layout">
-    <div><div class="detail-photos">${photos.length ? photos.map((photo) => `<figure>
+    <div><section class="photos-section"><div class="detail-photos">${photos.length ? photos.map((photo) => `<figure>
       <a href="${photoUrl(photo)}" target="_blank" rel="noopener"><img src="${photoUrl(photo)}" alt="${e(photo.filename)}"></a>
       ${editable ? photoActions(category.id, item, photo) : ''}</figure>`).join('') : '<div class="watch-frame"><span class="photo-placeholder">No photo</span></div>'}</div>
+      ${editable && photos.length ? `<form id="bulk-remove" class="bulk-remove" method="post" action="/c/${category.id}/${item.id}/photos/remove" data-confirm="Remove the selected photos?">
+        <button class="button secondary">Remove selected</button></form>` : ''}</section>
       ${editable ? photoUpload(`/c/${category.id}/${item.id}/upload`, true) : ''}
     </div><div><p class="manufacturer">${e(category.name)}</p><h1>${e(item.title)}</h1>
       ${editable ? `<p><a class="button secondary" href="/c/${category.id}/${item.id}/edit">Edit item</a></p>` : ''}

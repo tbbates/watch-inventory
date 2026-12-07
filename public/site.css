@@ -126,7 +126,16 @@ th { color: var(--muted); }
 .detail-layout { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: clamp(1.5rem, 6vw, 5rem); }
 .detail-layout .manufacturer { margin-bottom: .35rem; }
 .detail-photos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-.detail-photos figure { margin: 0; }
+.detail-photos figure { margin: 0; position: relative; }
+.icon-preview { position: relative; display: inline-block; }
+.photo-pick { position: absolute; top: .55rem; left: .55rem; z-index: 2; width: 1.3rem; height: 1.3rem; accent-color: var(--accent); cursor: pointer; }
+.photo-x { position: absolute; top: .45rem; right: .45rem; z-index: 2; width: 1.95rem; height: 1.95rem; padding: 0; border: 0; border-radius: 50%; background: rgba(16, 17, 23, .72); color: #fff; font-size: 1.25rem; line-height: 1; display: grid; place-items: center; opacity: 0; transition: opacity .12s; }
+.detail-photos figure:hover .photo-x, .detail-photos figure:focus-within .photo-x,
+.icon-preview:hover .photo-x, .icon-preview:focus-within .photo-x, .photo-x:focus-visible { opacity: 1; }
+@media (hover: none) { .photo-x { opacity: 1; } }
+.photo-cover { margin-top: .4rem; }
+.bulk-remove { display: none; margin-top: 1rem; }
+.photos-section:has(.photo-pick:checked) .bulk-remove { display: block; }
 .detail-photos figure:first-child, .detail-photos > .watch-frame { grid-column: 1 / -1; }
 .detail-photos img { width: 100%; aspect-ratio: 5 / 4; object-fit: contain; background: var(--frame); border-radius: .5rem; }
 .specs { margin: 0 0 1.7rem; }
@@ -135,6 +144,7 @@ th { color: var(--muted); }
 .specs dd { overflow-wrap: anywhere; margin: 0; }
 .section { border-top: 1px solid var(--line); padding-top: 1.6rem; margin-top: 2rem; }
 #journal form, .editor { max-width: 48rem; }
+.category-settings { max-width: 30rem; }
 .journal-list, .admin-list { list-style: none; padding: 0; }
 .journal-list li, .blog-index article { border-bottom: 1px solid var(--line); padding: 1rem 0; }
 .journal-list span { margin-left: .7rem; color: var(--muted); overflow-wrap: anywhere; }

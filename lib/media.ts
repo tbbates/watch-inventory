@@ -93,6 +93,19 @@ export async function photoAction(db: Database, member: Member, categoryId: stri
   return redirect(`/c/${categoryId}/${itemId}`);
 }
 
+export async function photosRemove(db: Database, member: Member, categoryId: string, itemId: string, form: FormData) {
+  requireEditor(member, categoryId);
+  const ids = [...new Set(form.getAll('photo').filter((v): v is string => typeof v === 'string' && uuid(v)))];
+  if (ids.length) {
+    const photos = (ensure(await db.from('item_photos').select('id,path').eq('item_id', itemId).in('id', ids)) ?? []) as { id: string; path: string }[];
+    if (photos.length) {
+      ensure(await db.storage.from('watch-photos').remove(photos.map((p) => p.path)));
+      ensure(await db.from('item_photos').delete().eq('item_id', itemId).in('id', photos.map((p) => p.id)));
+    }
+  }
+  return redirect(`/c/${categoryId}/${itemId}`);
+}
+
 function imageResponse(image: Blob) {
   const type = image.type?.split(';')[0] || '';
   if (!Object.hasOwn(types, type)) return new Response(null, { status: 404, headers: noCache });
