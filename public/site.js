@@ -13,15 +13,18 @@ document.addEventListener('submit', (event) => {
 
 document.addEventListener('toggle', (event) => {
   const details = event.target;
-  if (!(details instanceof HTMLDetailsElement) || !details.open || !details.dataset.discordEmbed) return;
+  if (!(details instanceof HTMLDetailsElement) || !details.open || !details.dataset.utterancesRepo) return;
   const target = details.querySelector('.discussion-embed');
   if (!target || target.firstChild) return;
-  const frame = document.createElement('iframe');
-  frame.title = 'Discord discussion';
-  frame.src = details.dataset.discordEmbed;
-  frame.referrerPolicy = 'no-referrer';
-  frame.allow = 'clipboard-write; fullscreen';
-  target.append(frame);
+  const script = document.createElement('script');
+  script.src = 'https://utteranc.es/client.js';
+  script.async = true;
+  script.crossOrigin = 'anonymous';
+  script.setAttribute('repo', details.dataset.utterancesRepo);
+  script.setAttribute('issue-term', details.dataset.utterancesTerm);
+  script.setAttribute('label', 'discussion');
+  script.setAttribute('theme', 'preferred-color-scheme');
+  target.append(script);
 }, true);
 
 document.addEventListener('htmx:responseError', (event) => {

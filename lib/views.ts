@@ -5,9 +5,9 @@ export function page(title: string, content: string, member?: Member | null) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true}'>
-<title>${e(title)} | Watch Inventory</title><link rel="stylesheet" href="/site.css"><script defer src="/htmx.js"></script><script defer src="/site.js"></script></head>
+<title>${e(title)} | Zeit Safe</title><link rel="icon" type="image/png" href="/favicon.png"><link rel="stylesheet" href="/site.css"><script defer src="/htmx.js"></script><script defer src="/site.js"></script></head>
 <body><a href="#main" class="skip-link">Skip to content</a><header class="site-header"><div class="header-inner">
-<a class="wordmark" href="/">Watch Inventory</a>
+<a class="wordmark" href="/">Zeit Safe</a>
 <nav aria-label="Main navigation">
 ${member ? '<a href="/">Collection</a>' : ''}<a href="/blog">Blog</a>
 ${member?.role === 'owner' ? '<a href="/sharing">Sharing</a>' : ''}
@@ -204,21 +204,15 @@ export function blogIndex(posts: Post[], member: Member | null) {
 }
 
 export function blogPost(post: Post, preview = false) {
-  const server = process.env.DISCORD_SERVER_ID ?? '';
-  const channel = post.discord_channel_id || process.env.DISCORD_DEFAULT_CHANNEL_ID || '';
-  const configured = /^\d{16,21}$/.test(server) && /^\d{16,21}$/.test(channel);
-  const embed = `https://e.widgetbot.io/channels/${server}/${channel}`;
-  const link = `https://discord.com/channels/${server}/${channel}`;
-  const invite = process.env.DISCORD_INVITE_URL || '';
-  const inviteValid = /^https:\/\/(?:discord\.gg\/|discord\.com\/invite\/)[\w-]+\/?$/.test(invite);
+  const repo = process.env.UTTERANCES_REPO ?? '';
+  const configured = /^[\w.-]+\/[\w.-]+$/.test(repo);
   return `<article class="article"><p><a href="${preview ? '/blog/manage' : '/blog'}">${preview ? 'Back to posts' : 'All posts'}</a></p>
     ${preview ? '<p class="notice">Preview</p>' : ''}
     <header><h1>${e(post.title)}</h1>${post.published_at ? `<time datetime="${e(post.published_at)}">${dateLabel(post.published_at)}</time>` : ''}</header>
     ${post.image_path ? `<img class="article-image" src="/media/blog/${post.id}" alt="Watch featured in ${e(post.title)}">` : ''}
     <div class="article-body prose">${e(post.body)}</div>
-    ${!preview && post.discussion_enabled && configured ? `<details class="discussion" data-discord-embed="${embed}">
-    <summary>Discussion</summary><div class="inline-actions"><a href="${link}" target="_blank" rel="noopener">Open in Discord</a>
-    ${inviteValid ? `<a href="${e(invite)}" target="_blank" rel="noopener">Join the Discord server</a>` : ''}</div><div class="discussion-embed"></div></details>` : ''}
+    ${!preview && post.discussion_enabled && configured ? `<details class="discussion" data-utterances-repo="${e(repo)}" data-utterances-term="${e(post.slug)}">
+    <summary>Discussion</summary><div class="discussion-embed"></div></details>` : ''}
     </article>`;
 }
 
@@ -236,8 +230,7 @@ export function blogForm(post?: Post, watches: Pick<Watch, 'id' | 'manufacturer'
     <label>Post<textarea name="body" rows="14" maxlength="100000" required>${e(post?.body)}</textarea></label>
     <label>Associated watch <select name="watch_id">${option('None', '', post?.watch_id ?? '')}${watches.map((watch) =>
       option(`${watch.manufacturer} ${watch.model}`, watch.id, post?.watch_id ?? '')).join('')}</select></label>
-    <label class="check"><input type="checkbox" name="discussion_enabled"${post?.discussion_enabled ? ' checked' : ''}> Enable Discord discussion</label>
-    <label>Discord channel ID (optional)<input name="discord_channel_id" value="${e(post?.discord_channel_id)}" inputmode="numeric" maxlength="21"></label>
+    <label class="check"><input type="checkbox" name="discussion_enabled"${post?.discussion_enabled ? ' checked' : ''}> Enable discussion</label>
     <div class="inline-actions"><button class="button" name="intent" value="save">${post?.published_at ? 'Save changes' : 'Save draft'}</button>
       ${post ? `<a href="/blog/manage/${post.id}/preview">Preview</a>
         ${post.published_at ? '<button class="button secondary" name="intent" value="unpublish">Unpublish</button>' :

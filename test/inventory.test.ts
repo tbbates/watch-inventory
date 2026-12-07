@@ -33,3 +33,26 @@ test('HTML output escapes journal text and user-provided attributes', async () =
   const { escape } = await import('../lib/model.ts');
   assert.equal(escape('<a title="x&y">Bob' + "'s" + '</a>'), '&lt;a title=&quot;x&amp;y&quot;&gt;Bob&#39;s&lt;/a&gt;');
 });
+
+const samplePost = {
+  id: '11111111-1111-1111-1111-111111111111', slug: 'my-first-watch', title: 'My First Watch',
+  body: 'Body text', published_at: '2026-01-01T00:00:00.000Z', discussion_enabled: true,
+  discord_channel_id: null, watch_id: null, image_path: null,
+};
+
+test('published post embeds utterances discussion keyed by slug, not Discord', async () => {
+  const { blogPost } = await import('../lib/views.ts');
+  process.env.UTTERANCES_REPO = 'tbbates/watch-inventory';
+  const out = blogPost(samplePost);
+  assert.match(out, /data-utterances-repo="tbbates\/watch-inventory"/);
+  assert.match(out, /data-utterances-term="my-first-watch"/);
+  assert.doesNotMatch(out, /discord|widgetbot/i);
+});
+
+test('discussion is omitted when disabled or when the repo is unset', async () => {
+  const { blogPost } = await import('../lib/views.ts');
+  process.env.UTTERANCES_REPO = 'tbbates/watch-inventory';
+  assert.doesNotMatch(blogPost({ ...samplePost, discussion_enabled: false }), /discussion-embed/);
+  delete process.env.UTTERANCES_REPO;
+  assert.doesNotMatch(blogPost(samplePost), /discussion-embed/);
+});

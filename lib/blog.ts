@@ -1,6 +1,6 @@
 import { ensure, html, HttpError, redirect, requireOwner } from './http.ts';
 import type { Database } from './http.ts';
-import { discordId, InputError, uuid, value } from './model.ts';
+import { InputError, uuid, value } from './model.ts';
 import type { Member, Post, Watch } from './model.ts';
 import { blogAdmin, blogForm, blogIndex, blogPost, page } from './views.ts';
 
@@ -57,16 +57,15 @@ export async function blogSave(db: Database, member: Member, id: string, action:
   const slug = value(form, 'slug', 120) || title.normalize('NFKD').toLowerCase()
     .replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 120).replace(/^-|-$/g, '');
   const watchId = value(form, 'watch_id');
-  const discordChannel = value(form, 'discord_channel_id');
   if (!title || !body || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) || slug === 'manage') {
     throw new InputError('Enter a title, post text, and a valid URL slug. The slug “manage” is reserved.');
   }
-  if ((watchId && !uuid(watchId)) || (discordChannel && !discordId(discordChannel))) throw new InputError('Check the associated watch and Discord channel ID.');
+  if (watchId && !uuid(watchId)) throw new InputError('Check the associated watch.');
   const intent = value(form, 'intent');
   const published = intent === 'publish' ? (prior?.published_at || new Date().toISOString())
     : intent === 'unpublish' ? null : prior?.published_at ?? null;
   const changes = {
-    title, body, slug, watch_id: watchId || null, discord_channel_id: discordChannel || null,
+    title, body, slug, watch_id: watchId || null,
     discussion_enabled: form.has('discussion_enabled'), published_at: published,
   };
   const result = prior ? await db.from('blog_posts').update(changes).eq('id', prior.id).select('id').single()

@@ -67,7 +67,6 @@ export function watchValues(form: FormData) {
 
 export const canEdit = (member: Member) => member.role === 'owner' || member.role === 'editor';
 export const uuid = (id: string) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
-export const discordId = (id: string) => /^\d{16,21}$/.test(id);
 
 export const dateLabel = (date: string) => new Intl.DateTimeFormat('en-US', {
   dateStyle: 'medium', timeZone: 'UTC',
