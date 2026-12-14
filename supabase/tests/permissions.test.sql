@@ -144,6 +144,13 @@ select pg_temp.check_permission(exists (select from storage.objects
   where name = '10000000-0000-0000-0000-0000000000a1/x.jpg'), 'editor can read a fresh upload');
 select pg_temp.check_permission(not exists (select from storage.objects
   where name like '10000000-0000-0000-0000-0000000000c3/%'), 'member cannot read ungranted photos');
+insert into public.item_photos (item_id, path, filename)
+  values ('10000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1/x.jpg', 'x.jpg');
+select pg_temp.check_permission(exists (select from public.item_photos
+  where path = '10000000-0000-0000-0000-0000000000a1/x.jpg'), 'editor can record and read a photo');
+select pg_temp.denied($q$insert into public.item_photos (item_id, path, filename)
+  values ('10000000-0000-0000-0000-0000000000b2', '10000000-0000-0000-0000-0000000000b2/y.jpg', 'y.jpg')$q$,
+  'viewer cannot record photos');
 select pg_temp.denied($q$insert into public.blog_posts (slug, title, body) values ('member', 'Member', 'Body')$q$,
   'non-owner cannot create posts');
 select pg_temp.denied($q$insert into public.categories (name, position) values ('New', 9)$q$,
