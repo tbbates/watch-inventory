@@ -78,6 +78,7 @@ insert into public.blog_posts (slug, title, body, published_at, image_path, item
 
 insert into storage.objects (bucket_id, name) values
   ('watch-photos', '10000000-0000-0000-0000-0000000000a1/one.jpg'),
+  ('watch-photos', '10000000-0000-0000-0000-0000000000c3/gamma.jpg'),
   ('blog-photos', 'published.jpg'), ('blog-photos', 'draft.jpg');
 
 -- Anonymous.
@@ -138,6 +139,11 @@ select pg_temp.check_permission((select array_agg(path) from public.item_photos 
 select pg_temp.denied($q$insert into storage.objects (bucket_id, name)
   values ('watch-photos', '10000000-0000-0000-0000-0000000000c3/x.jpg')$q$, 'member cannot upload into an ungranted item');
 insert into storage.objects (bucket_id, name) values ('watch-photos', '10000000-0000-0000-0000-0000000000a1/x.jpg');
+-- Upload "complete" reads the object before its item_photos row exists.
+select pg_temp.check_permission(exists (select from storage.objects
+  where name = '10000000-0000-0000-0000-0000000000a1/x.jpg'), 'editor can read a fresh upload');
+select pg_temp.check_permission(not exists (select from storage.objects
+  where name like '10000000-0000-0000-0000-0000000000c3/%'), 'member cannot read ungranted photos');
 select pg_temp.denied($q$insert into public.blog_posts (slug, title, body) values ('member', 'Member', 'Body')$q$,
   'non-owner cannot create posts');
 select pg_temp.denied($q$insert into public.categories (name, position) values ('New', 9)$q$,

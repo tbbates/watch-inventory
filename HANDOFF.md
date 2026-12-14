@@ -19,9 +19,18 @@ Spec: `docs/superpowers/specs/2026-12-07-jewelry-categories-design.md`. Plan: `d
 - Domain `zeitsafe.com` (apex) on Vercel; DNS at Namecheap, apex A records `216.150.1.1` and `216.150.16.1`. `www` not configured.
 - GitHub `production` environment: variable `SUPABASE_PROJECT_REF=ekfycutveoetrawqdjob`; secrets `VERCEL_ORG_ID=team_jn0BRDrtyglrFMrK6e6G0S1A`, `VERCEL_PROJECT_ID=prj_NkyZNzhoKneZ0xRLFCncRQMWPrmB`, `VERCEL_TOKEN`, `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`. The local `gh` login (`bradbates`) has write, not admin.
 
-## In progress (uncommitted, this session)
+## Recently committed
 
-- **Category icon title field.** New `categories.icon_title` column (migration `20261212000000_category_icon_title.sql`, with its own `update (icon_title)` grant) plus a text input in the category editor; the collection-grid icon `<img>` now renders it as `title` (tooltip) and `alt`, falling back to the name. Touches `lib/model.ts`, `lib/categories.ts`, `lib/views.ts`. `npm run check` passes. Not yet committed or deployed; migration applies via CI on push to `main`.
+- **Category icon title field** (`71d370b`, plus migration fix `14cb45f`). New `categories.icon_title` column (migration `20261212000000_category_icon_title.sql`, with its own `update (icon_title)` grant) and a text input in the category editor; the collection-grid icon renders it as `title`/`alt`, falling back to the name. Deploy to prod not re-verified this session.
+- Danger color brightened (`929e63e`, `bebe700`).
+
+## Open bug: item photo upload fails (2026-12-14)
+
+Uploading a 3.7 MB image on an item page (eg: `/c/6e38ae48-.../4a3e7214-...`) shows "The request could not be completed. Try again." That text is the generic 503 thrown by `ensure()` in `lib/http.ts`, so a Supabase call in `upload()` (`lib/media.ts`) returned an error. Size is not the cause: uploads go browser to Supabase via a signed URL (no Vercel body limit) and the `watch-photos` bucket limit is 20 MB.
+
+Unconfirmed hypothesis: the `complete` stage calls `bucket.info(path)`, a `select` on `storage.objects`. Since `20261208000000`, `item_objects_read` only allows reads when an `item_photos` row with that path exists, but `upload()` inserts that row after `info()`. If so, every item photo upload fails regardless of size and leaves an orphaned object. `icon_objects_read` has the same shape (needs `icon_path = name` before it is saved). A candidate fix (not written, user declined for now) is a new migration making the read policy authorize by the item-id path prefix, like `item_objects_upload`.
+
+Next step: read the actual error. Logs were not reachable this session: the Vercel MCP `get_runtime_logs` returned 403, the Supabase MCP `query_logs` returned a permission error, and the Vercel CLI is not installed. Check Supabase dashboard Logs > Storage right after a failed upload, or `npx vercel logs --scope bates --project watch-inventory`. DevTools should show whether the failing request is the `stage=complete` POST (after a successful PUT to supabase.co). Note the server only logs the error code (`Supabase request failed <code>`), not the message.
 
 ## Outstanding
 
