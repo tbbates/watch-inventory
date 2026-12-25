@@ -19,24 +19,21 @@ Spec: `docs/superpowers/specs/2026-12-07-jewelry-categories-design.md`. Plan: `d
 - Domain `zeitsafe.com` (apex) on Vercel; DNS at Namecheap, apex A records `216.150.1.1` and `216.150.16.1`. `www` not configured.
 - GitHub `production` environment: variable `SUPABASE_PROJECT_REF=ekfycutveoetrawqdjob`; secrets `VERCEL_ORG_ID=team_jn0BRDrtyglrFMrK6e6G0S1A`, `VERCEL_PROJECT_ID=prj_NkyZNzhoKneZ0xRLFCncRQMWPrmB`, `VERCEL_TOKEN`, `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`. The local `gh` login (`bradbates`) has write, not admin.
 
-## Recently committed
+## Recently committed (not yet verified on prod)
 
-- **Category icon title field** (`71d370b`, plus migration fix `14cb45f`). New `categories.icon_title` column (migration `20261212000000_category_icon_title.sql`, with its own `update (icon_title)` grant) and a text input in the category editor; the collection-grid icon renders it as `title`/`alt`, falling back to the name. Deploy to prod not re-verified this session.
-- Danger color brightened (`929e63e`, `bebe700`).
-
-## Open bug: item photo upload fails (2026-12-14)
-
-Uploading a 3.7 MB image on an item page (eg: `/c/6e38ae48-.../4a3e7214-...`) shows "The request could not be completed. Try again." That text is the generic 503 thrown by `ensure()` in `lib/http.ts`, so a Supabase call in `upload()` (`lib/media.ts`) returned an error. Size is not the cause: uploads go browser to Supabase via a signed URL (no Vercel body limit) and the `watch-photos` bucket limit is 20 MB.
-
-Unconfirmed hypothesis: the `complete` stage calls `bucket.info(path)`, a `select` on `storage.objects`. Since `20261208000000`, `item_objects_read` only allows reads when an `item_photos` row with that path exists, but `upload()` inserts that row after `info()`. If so, every item photo upload fails regardless of size and leaves an orphaned object. `icon_objects_read` has the same shape (needs `icon_path = name` before it is saved). A candidate fix (not written, user declined for now) is a new migration making the read policy authorize by the item-id path prefix, like `item_objects_upload`.
-
-Next step: read the actual error. Logs were not reachable this session: the Vercel MCP `get_runtime_logs` returned 403, the Supabase MCP `query_logs` returned a permission error, and the Vercel CLI is not installed. Check Supabase dashboard Logs > Storage right after a failed upload, or `npx vercel logs --scope bates --project watch-inventory`. DevTools should show whether the failing request is the `stage=complete` POST (after a successful PUT to supabase.co). Note the server only logs the error code (`Supabase request failed <code>`), not the message.
+- **Item photo upload fix** (`af33eb1`, `7c1db4c`). Root cause of the 2026-12-14 "request could not be completed" bug: `item_objects_read` required an `item_photos` row before `upload()` wrote it, and `item_photos` had RLS on with no policies. Migrations `20261214000000` (read by item-id path prefix) and `20261214010000` (`photos_view`/`photos_write`) fix both. Re-test an upload on prod.
+- **Attachments** (`738a1e1`). Files (any type, 20 MB) and http(s) links on a category, an item, or a journal entry. One `attachments` table (migration `20261224000000_attachments.sql`): exactly one of `category_id`/`item_id`, optional `entry_id`, either `path`+`filename` or `url`. RLS follows the owning category (viewers read, editors write). Private `attachments` bucket; object names are `c/<category-id>/<uuid>` or `i/<item-id>/<uuid>` and storage policies authorize by that prefix via `watch_inventory_private.attachment_object_category()`, so the `complete` step's `info()` works before the row exists. Code in `lib/attachments.ts`; routes `POST /c/<cat>[/<item>]/attachments/(upload|link|<id>/remove|<id>/cover)`, entry uploads pass `?entry=<id>`; `GET /files/<id>` always downloads with a sandbox CSP. Item and category deletes remove stored files.
+- **Journal entry images + cover** (`d00df3e`). Raster images (jpg/png/webp/avif/gif, never SVG) attached to an entry render as a gallery; one per entry can be the cover (`attachments.is_cover`, unique per `entry_id`, migration `20261224010000_attachment_cover.sql`). `GET /files/<id>?view` serves those types inline.
+- **Table columns + Excel export** (committed with this handoff update). `?view=table` has a Columns picker driven by repeated `cols=<field id>` (an empty `cols=` marks an explicit choice; absent means all fields), carried through search, sort, and paging. `GET /c/<cat>/export` returns an `.xlsx` of every matching item with the chosen columns; number and money amounts are numeric cells, money currency is its own column, dates are ISO text. Writer is `lib/xlsx.ts` on the existing `fflate` dependency (inline strings, so no formula injection); checked by reading a sample with `openpyxl`, not yet opened in Excel.
+- Earlier: category icon title field (`71d370b`, `14cb45f`), brighter danger color (`929e63e`, `bebe700`).
 
 ## Outstanding
 
 1. Install the **utterances GitHub App** on `tbbates/watch-inventory` with Issues enabled, so blog discussions can post. `UTTERANCES_REPO` is already set in Vercel.
 2. End-to-end click-through on prod as owner and as an invited member: category + field management, item create/edit per field type, item photos, item journal, per-category sharing, blog publish + discussion. Not yet exercised against prod.
-3. Optional: configure `www.zeitsafe.com`; add category reordering and item-list facet filters (the item list currently offers search + sort only); enable GitHub secret scanning / push protection.
+3. Click through the new attachments, journal images/cover, column picker, and Excel export on prod as owner, editor, and viewer. Confirm migrations `20261224000000` and `20261224010000` applied.
+4. Add `attachments` to `supabase/tests/permissions.test.sql`; include attachment rows (and maybe files) in the collection export.
+5. Optional: configure `www.zeitsafe.com`; add category reordering and item-list facet filters (the item list currently offers search + sort only); enable GitHub secret scanning / push protection.
 
 ## Notes
 

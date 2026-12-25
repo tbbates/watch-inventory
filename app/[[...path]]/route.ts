@@ -82,6 +82,7 @@ export async function POST(request: Request) {
       if (uuid(p2) && p3 === 'upload') return await upload(db, member, 'item', p2, form);
       if (uuid(p2) && p3 === 'photos' && p4 === 'remove') return await photosRemove(db, member, p1, p2, form);
       if (uuid(p2) && p3 === 'photos' && uuid(p4)) return await photoAction(db, member, p1, p2, p4, p5);
+      if (uuid(p2) && p3 === 'journal' && uuid(p4)) return await itemPost(db, member, p1, p2, p3, form, request, p4);
       if (p2 === 'new' || uuid(p2)) return await itemPost(db, member, p1, p2, p3, form, request);
     }
     if (section === 'blog' && p1 === 'manage') {

@@ -282,6 +282,9 @@ export function itemJournal(categoryId: string, item: Item, entries: Entry[], at
     ${entries.length ? `<ol class="journal-list">${entries.map((entry) => `<li><time datetime="${e(entry.created_at)}">${dateLabel(entry.created_at)}</time>
       <span>${e(entry.author_email)}</span><p class="prose">${e(entry.body)}</p>
       ${entryAttachments(base, attachments.filter((a) => a.entry_id === entry.id), editable)}
+      ${editable ? `<details class="attach"><summary>Edit entry</summary><form method="post" action="/c/${categoryId}/${item.id}/journal/${entry.id}" class="stack">
+        <textarea name="body" required maxlength="12000" rows="4" aria-label="Entry text">${e(entry.body)}</textarea>
+        <button class="button secondary">Save entry</button></form></details>` : ''}
       ${editable ? `<details class="attach"><summary>Add images, files, or links</summary>${attachmentForms(base, entry.id)}</details>` : ''}</li>`).join('')}</ol>` :
       '<p class="muted">No journal entries yet.</p>'}</section>`;
 }

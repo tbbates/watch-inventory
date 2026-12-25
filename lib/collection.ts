@@ -155,7 +155,7 @@ export async function itemGet(db: Database, member: Member, categoryId: string, 
     url.searchParams.get('message')?.slice(0, 240)), member));
 }
 
-export async function itemPost(db: Database, member: Member, categoryId: string, id: string, action: string, form: FormData, request: Request) {
+export async function itemPost(db: Database, member: Member, categoryId: string, id: string, action: string, form: FormData, request: Request, entryId?: string) {
   requireEditor(member, categoryId);
   const base = `/c/${categoryId}/${id}`;
   if (id === 'new' || action === 'edit') {
@@ -186,7 +186,10 @@ export async function itemPost(db: Database, member: Member, categoryId: string,
     case 'journal': {
       const body = value(form, 'body', 12000);
       if (!body) throw new InputError('Write a journal entry before saving.');
-      ensure(await db.from('journal_entries').insert({ item_id: id, body }));
+      if (entryId) {
+        const updated = ensure(await db.from('journal_entries').update({ body }).eq('id', entryId).eq('item_id', id).select('id'));
+        if (!updated?.length) throw new HttpError(404, 'This journal entry could not be found.');
+      } else ensure(await db.from('journal_entries').insert({ item_id: id, body }));
       if (request.headers.get('HX-Request') === 'true') {
         const [entries, attachments] = await Promise.all([getEntries(db, id), itemAttachments(db, id)]);
         return html(itemJournal(categoryId, item, ensure(entries) as Entry[], ensure(attachments) as Attachment[], member));

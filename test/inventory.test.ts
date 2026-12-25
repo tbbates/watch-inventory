@@ -124,3 +124,15 @@ test('xlsx writes a workbook with escaped strings and numeric cells', async () =
   assert.doesNotMatch(sheet, /r="A3"/);
   assert.match(strFromU8(files['xl/workbook.xml']), /name="Rings_Bands"/);
 });
+
+test('journal entries get an edit form for editors only', async () => {
+  const { itemJournal } = await import('../lib/views.ts');
+  const item = { id: 'i', category_id: 'A', title: 'T', created_at: '' };
+  const entries = [{ id: 'e1', author_email: 'a@x', body: 'Old <text>', created_at: '2026-01-01T00:00:00Z' }];
+  const editor = { user_id: 'm', email: 'm', role: 'member', access: { A: 'editor' } } as any;
+  const viewer = { user_id: 'm', email: 'm', role: 'member', access: { A: 'viewer' } } as any;
+  const out = itemJournal('A', item, entries, [], editor);
+  assert.match(out, /action="\/c\/A\/i\/journal\/e1"/);
+  assert.match(out, /<textarea name="body"[^>]*>Old &lt;text&gt;<\/textarea>/);
+  assert.doesNotMatch(itemJournal('A', item, entries, [], viewer), /journal\/e1/);
+});

@@ -57,7 +57,8 @@ insert into public.item_photos (id, item_id, path, filename, is_cover) values
   ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1/two.jpg', 'two.jpg', false);
 
 insert into public.journal_entries (item_id, author_id, author_email, body) values
-  ('10000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'owner@example.test', 'Owner entry');
+  ('10000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'owner@example.test', 'Owner entry'),
+  ('10000000-0000-0000-0000-0000000000b2', '00000000-0000-0000-0000-000000000001', 'owner@example.test', 'Beta entry');
 
 -- Owner and one member: editor on Alpha, viewer on Beta, no access to Gamma.
 insert into public.members (user_id, email, role) values
@@ -119,7 +120,7 @@ select pg_temp.sign_in('00000000-0000-0000-0000-000000000002', 'member@example.t
 select pg_temp.check_permission((select array_agg(name order by name) from public.categories) = array['Alpha', 'Beta'],
   'member sees only granted categories');
 select pg_temp.check_permission((select count(*) from public.items) = 2, 'member sees items only in granted categories');
-select pg_temp.check_permission((select count(*) from public.journal_entries) = 1, 'member reads journal in granted categories');
+select pg_temp.check_permission((select count(*) from public.journal_entries) = 2, 'member reads journal in granted categories');
 insert into public.items (category_id, title) values ('a0000000-0000-0000-0000-000000000001', 'Editor add');
 select pg_temp.denied($q$insert into public.items (category_id, title) values ('b0000000-0000-0000-0000-000000000002', 'Viewer add')$q$,
   'viewer cannot create items in a view-only category');
@@ -133,6 +134,14 @@ insert into public.journal_entries (item_id, body) values ('10000000-0000-0000-0
 select pg_temp.check_permission(
   (select author_id = '00000000-0000-0000-0000-000000000002' and author_email = 'member@example.test'
    from public.journal_entries where body = 'Editor entry'), 'journal attribution defaults to the caller');
+update public.journal_entries set body = 'Owner entry, edited' where body = 'Owner entry';
+select pg_temp.check_permission((select count(*) from public.journal_entries where body = 'Owner entry, edited') = 1,
+  'editor can edit any journal entry in a granted category');
+update public.journal_entries set body = 'Viewer edit' where body = 'Beta entry';
+select pg_temp.check_permission((select count(*) from public.journal_entries where body = 'Beta entry') = 1,
+  'viewer cannot edit journal entries');
+select pg_temp.denied($q$update public.journal_entries set author_email = 'x@example.test' where body = 'Editor entry'$q$,
+  'journal authorship cannot be changed');
 select public.set_item_cover(photo_id => '20000000-0000-0000-0000-000000000002');
 select pg_temp.check_permission((select array_agg(path) from public.item_photos where is_cover) =
   array['10000000-0000-0000-0000-0000000000a1/two.jpg'], 'editor can set a cover in a granted category');
