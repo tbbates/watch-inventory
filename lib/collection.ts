@@ -1,7 +1,8 @@
+import { categoryAttachments, itemAttachments, removeAttachmentFiles } from './attachments.ts';
 import { ensure, html, HttpError, redirect } from './http.ts';
 import type { Database } from './http.ts';
 import { canEdit, canView, InputError, itemFromForm, value } from './model.ts';
-import type { Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member } from './model.ts';
+import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member } from './model.ts';
 import { categoryGrid, itemDetail, itemForm, itemJournal, itemList, page } from './views.ts';
 
 const PAGE_SIZE = 24;
@@ -77,7 +78,8 @@ export async function categoryList(db: Database, member: Member, categoryId: str
       ensure(await db.from('item_photos').select('*').in('item_id', ids).order('is_cover', { ascending: false }).order('created_at')) as ItemPhoto[],
     ])
     : [[] as ItemValue[], [] as ItemPhoto[]];
-  return html(page(category.name, itemList(member, category, fields, items, values, photos, params, result.count ?? 0, pageNumber, PAGE_SIZE), member));
+  const attachments = (ensure(await categoryAttachments(db, categoryId)) ?? []) as Attachment[];
+  return html(page(category.name, itemList(member, category, fields, items, values, photos, params, result.count ?? 0, pageNumber, PAGE_SIZE, attachments), member));
 }
 
 export async function itemGet(db: Database, member: Member, categoryId: string, id: string, mode: string, url: URL) {
@@ -92,13 +94,15 @@ export async function itemGet(db: Database, member: Member, categoryId: string, 
   }
   requireViewer(member, categoryId);
   const item = await getItem(db, id, categoryId);
-  const [values, photos, entries] = await Promise.all([
+  const [values, photos, entries, attachments] = await Promise.all([
     getValues(db, id),
     db.from('item_photos').select('*').eq('item_id', id).order('is_cover', { ascending: false }).order('created_at'),
     getEntries(db, id),
+    itemAttachments(db, id),
   ]);
   return html(page(item.title, itemDetail(category, fields, item, ensure(values) as ItemValue[],
-    ensure(photos) as ItemPhoto[], ensure(entries) as Entry[], member, url.searchParams.get('message')?.slice(0, 240)), member));
+    ensure(photos) as ItemPhoto[], ensure(entries) as Entry[], ensure(attachments) as Attachment[], member,
+    url.searchParams.get('message')?.slice(0, 240)), member));
 }
 
 export async function itemPost(db: Database, member: Member, categoryId: string, id: string, action: string, form: FormData, request: Request) {
@@ -134,13 +138,15 @@ export async function itemPost(db: Database, member: Member, categoryId: string,
       if (!body) throw new InputError('Write a journal entry before saving.');
       ensure(await db.from('journal_entries').insert({ item_id: id, body }));
       if (request.headers.get('HX-Request') === 'true') {
-        return html(itemJournal(categoryId, item, ensure(await getEntries(db, id)) as Entry[], member));
+        const [entries, attachments] = await Promise.all([getEntries(db, id), itemAttachments(db, id)]);
+        return html(itemJournal(categoryId, item, ensure(entries) as Entry[], ensure(attachments) as Attachment[], member));
       }
       return redirect(`${base}#journal`);
     }
     case 'delete': {
       const photos = ensure(await db.from('item_photos').select('path').eq('item_id', id)) ?? [];
       if (photos.length) ensure(await db.storage.from('watch-photos').remove(photos.map((photo) => photo.path)));
+      await removeAttachmentFiles(db, ensure(await db.from('attachments').select('path').eq('item_id', id)) ?? []);
       ensure(await db.from('items').delete().eq('id', id));
       return redirect(`/c/${categoryId}`);
     }

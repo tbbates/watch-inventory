@@ -75,13 +75,13 @@ async function uploadPhotos(form) {
       body.set('cacheControl', '0');
       body.set('', file);
       const response = await fetch(url, { method: 'PUT', body, credentials: 'omit', referrerPolicy: 'no-referrer' });
-      if (!response.ok) throw new Error('The photo could not be uploaded.');
+      if (!response.ok) throw new Error('The file could not be uploaded.');
       await uploadRequest(form.dataset.upload, { stage: 'complete', path, filename: file.name });
       progress.value = ++completed;
     }
     window.location.reload();
   } catch (error) {
-    status.textContent = (completed ? completed + ' photo(s) saved. Reload to see saved photos. ' : '') + error.message;
+    status.textContent = (completed ? completed + ' file(s) saved. Reload to see them. ' : '') + error.message;
     input.value = '';
   } finally {
     button.disabled = false;

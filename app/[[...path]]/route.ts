@@ -1,3 +1,4 @@
+import { attachmentGet, attachmentPost } from '../../lib/attachments.ts';
 import { authGet, authPost } from '../../lib/auth.ts';
 import { blogGet, blogSave } from '../../lib/blog.ts';
 import { categoriesGet, categoriesPost } from '../../lib/categories.ts';
@@ -43,6 +44,7 @@ export async function GET(request: Request) {
       throw new HttpError(401, 'Sign in with an account that has collection access.');
     }
     if (!section) return await chooser(db, member);
+    if (section === 'files' && uuid(p1) && !p2) return await attachmentGet(db, member, p1);
     if (section === 'categories') return await categoriesGet(db, member, parts, url);
     if (section === 'c' && uuid(p1)) {
       if (!p2) return await categoryList(db, member, p1, url.searchParams);
@@ -74,6 +76,8 @@ export async function POST(request: Request) {
       return await categoriesPost(db, member, parts, form);
     }
     if (section === 'c' && uuid(p1)) {
+      if (p2 === 'attachments') return await attachmentPost(db, member, p1, null, p3 ?? '', p4 ?? '', form, url);
+      if (uuid(p2) && p3 === 'attachments') return await attachmentPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form, url);
       if (uuid(p2) && p3 === 'upload') return await upload(db, member, 'item', p2, form);
       if (uuid(p2) && p3 === 'photos' && p4 === 'remove') return await photosRemove(db, member, p1, p2, form);
       if (uuid(p2) && p3 === 'photos' && uuid(p4)) return await photoAction(db, member, p1, p2, p4, p5);

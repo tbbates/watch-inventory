@@ -1,5 +1,5 @@
 import { canEdit, dateLabel, displayFieldValue, escape as e } from './model.ts';
-import type { Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member, Post } from './model.ts';
+import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member, Post } from './model.ts';
 
 export function page(title: string, content: string, member?: Member | null) {
   return `<!doctype html>
@@ -122,7 +122,7 @@ function collectionLink(categoryId: string, params: URLSearchParams, updates: Re
     ${active ? ' aria-current="true"' : ''}>${label}</a>`;
 }
 
-export function itemList(member: Member, category: Category, fields: CategoryField[], items: Item[], values: ItemValue[], photos: ItemPhoto[], params: URLSearchParams, total: number, pageNumber: number, pageSize: number) {
+export function itemList(member: Member, category: Category, fields: CategoryField[], items: Item[], values: ItemValue[], photos: ItemPhoto[], params: URLSearchParams, total: number, pageNumber: number, pageSize: number, attachments: Attachment[] = []) {
   const table = params.get('view') === 'table';
   const byItem = new Map<string, Map<string, ItemValue>>();
   for (const v of values) {
@@ -166,7 +166,7 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
     <span>Page ${pageNumber} of ${pages}</span>
     ${pageNumber < pages ? collectionLink(category.id, params, { page: String(pageNumber + 1) }, 'Next') : ''}
   </nav>` : ''}
-  </section>`;
+  </section>${attachmentsSection(`/c/${category.id}/attachments`, attachments, editable)}`;
 }
 
 function fieldInput(field: CategoryField, v?: ItemValue) {
@@ -218,18 +218,48 @@ function photoActions(categoryId: string, item: Item, photo: ItemPhoto) {
       <button class="text-button" ${photo.is_cover ? 'disabled' : ''}>${photo.is_cover ? 'Cover photo' : 'Set as cover'}</button></form>`;
 }
 
-export function itemJournal(categoryId: string, item: Item, entries: Entry[], member: Member) {
+function attachmentList(base: string, attachments: Attachment[], editable: boolean) {
+  if (!attachments.length) return '';
+  return `<ul class="attachments">${attachments.map((a) => `<li>${a.path
+    ? `<a href="/files/${a.id}">${e(a.filename)}</a>`
+    : `<a href="${e(a.url)}" target="_blank" rel="noopener noreferrer">${e(a.label || a.url)}</a>`}
+    ${editable ? `<form method="post" action="${base}/${a.id}/remove" data-confirm="Remove this ${a.path ? 'file' : 'link'}?">
+      <button class="text-button danger">Remove</button></form>` : ''}</li>`).join('')}</ul>`;
+}
+
+function attachmentForms(base: string, entryId = '') {
+  return `<form class="upload-form" data-upload="${base}/upload${entryId ? `?entry=${entryId}` : ''}"><label>Add files
+    <input type="file" name="files" multiple required></label>
+    <button class="button secondary">Upload</button><progress hidden></progress><p class="upload-status" role="status"></p>
+    <noscript>Enable JavaScript to upload files.</noscript></form>
+    <form class="upload-form" method="post" action="${base}/link">${entryId ? `<input type="hidden" name="entry" value="${entryId}">` : ''}
+    <label>URL<input type="url" name="url" required maxlength="2000" placeholder="https://"></label>
+    <label>Label<input name="label" maxlength="160" placeholder="Optional"></label>
+    <button class="button secondary">Add link</button></form>`;
+}
+
+function attachmentsSection(base: string, attachments: Attachment[], editable: boolean) {
+  return `<section class="section" id="attachments"><h2>Files &amp; links</h2>
+    ${attachmentList(base, attachments, editable) || '<p class="muted">No files or links yet.</p>'}
+    ${editable ? attachmentForms(base) : ''}</section>`;
+}
+
+export function itemJournal(categoryId: string, item: Item, entries: Entry[], attachments: Attachment[], member: Member) {
+  const editable = canEdit(member, item.category_id);
+  const base = `/c/${categoryId}/${item.id}/attachments`;
   return `<section class="section" id="journal"><h2>Journal</h2>
-    ${canEdit(member, item.category_id) ? `<form method="post" action="/c/${categoryId}/${item.id}/journal" class="stack"
+    ${editable ? `<form method="post" action="/c/${categoryId}/${item.id}/journal" class="stack"
       data-hx-post="/c/${categoryId}/${item.id}/journal" data-hx-target="#journal" data-hx-swap="outerHTML">
       <label>New entry<textarea name="body" required maxlength="12000" rows="4"></textarea></label>
       <button class="button">Add entry</button></form>` : ''}
     ${entries.length ? `<ol class="journal-list">${entries.map((entry) => `<li><time datetime="${e(entry.created_at)}">${dateLabel(entry.created_at)}</time>
-      <span>${e(entry.author_email)}</span><p class="prose">${e(entry.body)}</p></li>`).join('')}</ol>` :
+      <span>${e(entry.author_email)}</span><p class="prose">${e(entry.body)}</p>
+      ${attachmentList(base, attachments.filter((a) => a.entry_id === entry.id), editable)}
+      ${editable ? `<details class="attach"><summary>Attach a file or link</summary>${attachmentForms(base, entry.id)}</details>` : ''}</li>`).join('')}</ol>` :
       '<p class="muted">No journal entries yet.</p>'}</section>`;
 }
 
-export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], member: Member, message = '') {
+export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], attachments: Attachment[], member: Member, message = '') {
   const byField = new Map(values.map((v) => [v.field_id, v]));
   const editable = canEdit(member, category.id);
   const specs = fields.map((f) => [f.label, displayFieldValue(f, byField.get(f.id))] as const).filter(([, val]) => val !== '');
@@ -245,7 +275,8 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
       ${editable ? `<p><a class="button secondary" href="/c/${category.id}/${item.id}/edit">Edit item</a></p>` : ''}
       ${specs.length ? `<h2>Details</h2><dl class="specs">${specs.map(([k, val]) => `<div><dt>${e(k)}</dt><dd>${e(val)}</dd></div>`).join('')}</dl>` : ''}
     </div>
-  </div>${itemJournal(category.id, item, entries, member)}
+  </div>${attachmentsSection(`/c/${category.id}/${item.id}/attachments`, attachments.filter((a) => !a.entry_id), editable)}
+  ${itemJournal(category.id, item, entries, attachments, member)}
   ${editable ? `<form class="section" method="post" action="/c/${category.id}/${item.id}/delete" data-confirm="Permanently delete this item and its journal and photos?">
     <button class="text-button danger">Permanently delete item</button></form>` : ''}`;
 }

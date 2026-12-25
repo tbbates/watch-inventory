@@ -15,6 +15,10 @@ export type ItemValue = {
 };
 export type ItemPhoto = { id: string; item_id: string; path: string; filename: string; is_cover: boolean; created_at: string };
 export type Entry = { id: string; author_email: string; body: string; created_at: string };
+export type Attachment = {
+  id: string; category_id: string | null; item_id: string | null; entry_id: string | null;
+  path: string | null; filename: string | null; url: string | null; label: string | null; created_at: string;
+};
 export type Grant = { category_id: string; role: 'editor' | 'viewer' };
 export type Post = {
   id: string; slug: string; title: string; body: string; published_at: string | null;
@@ -117,4 +121,24 @@ export function grantsFromForm(categoryIds: string[], form: FormData): Grant[] {
     if (role === 'editor' || role === 'viewer') grants.push({ category_id: id, role });
   }
   return grants;
+}
+
+// Validate a submitted link: http(s) only, so stored hrefs can never run script.
+export function linkFromForm(form: FormData): { url: string; label: string | null } {
+  const raw = value(form, 'url', 2000);
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new InputError('Enter a full URL starting with http:// or https://.');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new InputError('Enter a full URL starting with http:// or https://.');
+  return { url: raw, label: value(form, 'label') || null };
+}
+
+// Content-Disposition that always downloads, with an ASCII fallback name.
+export function attachmentDisposition(filename: string) {
+  const ascii = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const encoded = encodeURIComponent(filename).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }

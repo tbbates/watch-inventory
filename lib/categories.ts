@@ -1,3 +1,4 @@
+import { removeAttachmentFiles } from './attachments.ts';
 import { ensure, html, HttpError, redirect, requireOwner } from './http.ts';
 import type { Database } from './http.ts';
 import { InputError, uuid, value } from './model.ts';
@@ -58,6 +59,10 @@ export async function categoriesPost(db: Database, member: Member, parts: string
     return redirect(`/categories/${id}?message=Icon+removed.`);
   }
   if (action === 'delete') {
+    const items = (ensure(await db.from('items').select('id').eq('category_id', id)) ?? []).map((item) => item.id);
+    const files = ensure(await db.from('attachments').select('path').not('path', 'is', null)
+      .or(`category_id.eq.${id}${items.length ? `,item_id.in.(${items.join(',')})` : ''}`)) ?? [];
+    await removeAttachmentFiles(db, files);
     ensure(await db.from('categories').delete().eq('id', id));
     return redirect('/categories');
   }

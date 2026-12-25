@@ -78,3 +78,21 @@ test('discussion is omitted when disabled or when the repo is unset', async () =
   delete process.env.UTTERANCES_REPO;
   assert.doesNotMatch(blogPost(samplePost), /discussion-embed/);
 });
+
+test('linkFromForm accepts http(s) URLs with optional label; rejects others', async () => {
+  const { linkFromForm } = await import('../lib/model.ts');
+  const ok = new FormData(); ok.set('url', ' https://example.com/manual '); ok.set('label', 'Manual');
+  assert.deepEqual(linkFromForm(ok), { url: 'https://example.com/manual', label: 'Manual' });
+  const bare = new FormData(); bare.set('url', 'http://x.io');
+  assert.deepEqual(linkFromForm(bare), { url: 'http://x.io', label: null });
+  for (const bad of ['', 'javascript:alert(1)', 'not a url', 'ftp://x.io']) {
+    const f = new FormData(); f.set('url', bad);
+    assert.throws(() => linkFromForm(f));
+  }
+});
+
+test('attachmentDisposition forces download with a safe filename', async () => {
+  const { attachmentDisposition } = await import('../lib/model.ts');
+  assert.equal(attachmentDisposition('Rëceipt "1".pdf'),
+    `attachment; filename="R_ceipt__1_.pdf"; filename*=UTF-8''R%C3%ABceipt%20%221%22.pdf`);
+});
