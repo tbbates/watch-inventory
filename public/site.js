@@ -1,3 +1,24 @@
+function syncSidebarToggle() {
+  const collapsed = document.documentElement.classList.contains('sidebar-collapsed');
+  document.querySelector('.sidebar-toggle')?.setAttribute('aria-expanded', String(!collapsed));
+}
+syncSidebarToggle();
+
+// Collection owns "/" and every category page under "/c/".
+for (const link of document.querySelectorAll('.sidebar nav a')) {
+  const href = link.getAttribute('href');
+  const path = location.pathname;
+  const here = href === '/' ? path === '/' || path.startsWith('/c/') : path === href || path.startsWith(href + '/');
+  if (here) link.setAttribute('aria-current', 'page');
+}
+
+document.addEventListener('click', (event) => {
+  if (!(event.target instanceof Element) || !event.target.closest('.sidebar-toggle')) return;
+  const collapsed = document.documentElement.classList.toggle('sidebar-collapsed');
+  try { localStorage.setItem('sidebar', collapsed ? 'collapsed' : 'open'); } catch {}
+  syncSidebarToggle();
+});
+
 document.addEventListener('submit', (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) return;

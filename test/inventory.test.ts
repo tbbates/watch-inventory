@@ -136,3 +136,32 @@ test('journal entries get an edit form for editors only', async () => {
   assert.match(out, /<textarea name="body"[^>]*>Old &lt;text&gt;<\/textarea>/);
   assert.doesNotMatch(itemJournal('A', item, entries, [], viewer), /journal\/e1/);
 });
+
+const owner = { user_id: 'o', email: 'o', role: 'owner', access: {} } as any;
+const member = { user_id: 'm', email: 'm', role: 'member', access: { A: 'viewer' } } as any;
+
+test('page shell has a hamburger that controls the sidebar nav', async () => {
+  const { page } = await import('../lib/views.ts');
+  const out = page('T', '<p>x</p>', owner);
+  assert.match(out, /<button[^>]*class="sidebar-toggle"[^>]*aria-controls="sidebar"[^>]*aria-expanded="true"/);
+  assert.match(out, /<aside id="sidebar" class="sidebar">[\s\S]*href="\/categories"[\s\S]*Sign out[\s\S]*<\/aside>/);
+  assert.doesNotMatch(page('T', '', member), /href="\/categories"/);
+  assert.match(page('T', '', null), /<aside id="sidebar"[\s\S]*href="\/sign-in"/);
+});
+
+test('collapsed state is restored from localStorage before first paint', async () => {
+  const { page } = await import('../lib/views.ts');
+  const head = page('T', '', owner).split('</head>')[0];
+  assert.match(head, /localStorage\.getItem\('sidebar'\)\s*===\s*'collapsed'/);
+  assert.match(head, /classList\.add\('sidebar-collapsed'\)/);
+});
+
+test('collection defaults to gallery view; table only when asked', async () => {
+  const { itemList } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'Watches', icon_path: null, icon_title: null, hide_name: false, position: 0 };
+  const items = [{ id: 'i', category_id: 'A', title: 'T', created_at: '' }];
+  const list = (q: string) => itemList(member, cat, [], items, [], [], new URLSearchParams(q), 1, 1, 24);
+  assert.match(list(''), /class="gallery"/);
+  assert.doesNotMatch(list(''), /<table/);
+  assert.match(list('view=table'), /<table/);
+});

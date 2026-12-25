@@ -8,14 +8,17 @@ export function page(title: string, content: string, member?: Member | null) {
 <title>${e(title)} | Zeit Safe</title><link rel="icon" type="image/png" href="/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="/site.css"><script defer src="/htmx.js"></script><script defer src="/site.js"></script></head>
-<body><a href="#main" class="skip-link">Skip to content</a><header class="site-header"><div class="header-inner">
-<a class="wordmark" href="/">Zeit Safe</a>
-<nav aria-label="Main navigation">
+<link rel="stylesheet" href="/site.css"><script defer src="/htmx.js"></script><script defer src="/site.js"></script>
+<script>try { if (localStorage.getItem('sidebar') === 'collapsed') document.documentElement.classList.add('sidebar-collapsed'); } catch {}</script></head>
+<body><a href="#main" class="skip-link">Skip to content</a><header class="site-header">
+<button type="button" class="sidebar-toggle" aria-label="Toggle sidebar" aria-controls="sidebar" aria-expanded="true">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<a class="wordmark" href="/">Zeit Safe</a></header>
+<div class="shell"><aside id="sidebar" class="sidebar"><nav aria-label="Main navigation">
 ${member ? '<a href="/">Collection</a>' : ''}<a href="/blog">Blog</a>
 ${member?.role === 'owner' ? '<a href="/categories">Categories</a><a href="/sharing">Sharing</a>' : ''}
-${member ? '<form action="/auth/sign-out" method="post"><button class="text-button">Sign out</button></form>' : '<a href="/sign-in">Sign in</a>'}
-</nav></div></header><main id="main" class="container">${content}</main></body></html>`;
+${member ? '<form action="/auth/sign-out" method="post"><button>Sign out</button></form>' : '<a href="/sign-in">Sign in</a>'}
+</nav></aside><main id="main" class="container">${content}</main></div></body></html>`;
 }
 
 export function notice(message: string, error = false) {
