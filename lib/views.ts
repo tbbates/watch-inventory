@@ -1,4 +1,4 @@
-import { canEdit, dateLabel, displayFieldValue, escape as e, isImageName } from './model.ts';
+import { canEdit, dateLabel, displayFieldValue, escape as e, isImageName, tableColumns } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member, Post } from './model.ts';
 
 export function page(title: string, content: string, member?: Member | null) {
@@ -124,6 +124,12 @@ function collectionLink(categoryId: string, params: URLSearchParams, updates: Re
 
 export function itemList(member: Member, category: Category, fields: CategoryField[], items: Item[], values: ItemValue[], photos: ItemPhoto[], params: URLSearchParams, total: number, pageNumber: number, pageSize: number, attachments: Attachment[] = []) {
   const table = params.get('view') === 'table';
+  const columns = tableColumns(fields, params);
+  const chosen = params.getAll('cols');
+  const colInputs = params.has('cols') ? ['', ...chosen.filter(Boolean)].map((id) => `<input type="hidden" name="cols" value="${e(id)}">`).join('') : '';
+  const exportParams = new URLSearchParams();
+  for (const key of ['q', 'sort']) if (params.get(key)) exportParams.set(key, params.get(key)!);
+  for (const id of params.has('cols') ? ['', ...chosen.filter(Boolean)] : []) exportParams.append('cols', id);
   const byItem = new Map<string, Map<string, ItemValue>>();
   for (const v of values) {
     if (!byItem.has(v.item_id!)) byItem.set(v.item_id!, new Map());
@@ -137,9 +143,9 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
   const contents = !items.length
     ? `<div class="empty"><h2>${total === 0 && !params.get('q') ? `No items in ${e(category.name)} yet` : 'No matching items'}</h2>${addButton}</div>`
     : table
-      ? `<div class="table-wrap"><table><thead><tr><th>Name</th>${fields.map((f) => `<th>${e(f.label)}</th>`).join('')}</tr></thead>
+      ? `<div class="table-wrap"><table><thead><tr><th>Name</th>${columns.map((f) => `<th>${e(f.label)}</th>`).join('')}</tr></thead>
         <tbody>${items.map((item) => `<tr><td><a href="/c/${category.id}/${item.id}">${e(item.title)}</a></td>
-        ${fields.map((f) => `<td>${e(displayFieldValue(f, byItem.get(item.id)?.get(f.id)))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+        ${columns.map((f) => `<td>${e(displayFieldValue(f, byItem.get(item.id)?.get(f.id)))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
       : `<div class="gallery">${items.map((item) => {
         const cover = covers.get(item.id);
         return `<a href="/c/${category.id}/${item.id}" class="watch-card"><div class="watch-frame">${cover
@@ -152,7 +158,7 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
   <section id="collection" data-hx-history="false">
   <form class="filters" action="/c/${category.id}" method="get" data-hx-get="/c/${category.id}" data-hx-target="#collection" data-hx-select="#collection"
     data-hx-swap="outerHTML" data-hx-push-url="true">
-    <input type="hidden" name="view" value="${table ? 'table' : 'gallery'}">
+    <input type="hidden" name="view" value="${table ? 'table' : 'gallery'}">${colInputs}
     <label class="search">Search <input type="search" name="q" value="${e(params.get('q'))}" placeholder="Name"></label>
     <label>Sort by <select name="sort">${[['Recently added', 'recent'], ['Name', 'title']]
       .map(([label, key]) => option(label, key, params.get('sort') ?? 'recent')).join('')}</select></label>
@@ -160,6 +166,13 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
   </form><div class="collection-toolbar"><p>${total} ${total === 1 ? 'item' : 'items'}</p><div class="view-switch">
     ${collectionLink(category.id, params, { view: 'gallery' }, 'Gallery', !table)}${collectionLink(category.id, params, { view: 'table' }, 'Table', table)}
   </div></div>
+  ${table ? `<div class="table-tools"><details class="column-picker"><summary>Columns</summary>
+    <form method="get" action="/c/${category.id}"><input type="hidden" name="view" value="table">
+    ${['q', 'sort'].map((key) => params.get(key) ? `<input type="hidden" name="${key}" value="${e(params.get(key))}">` : '').join('')}
+    <input type="hidden" name="cols" value="">
+    ${fields.map((f) => `<label class="check"><input type="checkbox" name="cols" value="${f.id}"${columns.includes(f) ? ' checked' : ''}> ${e(f.label)}</label>`).join('')}
+    <button class="button secondary">Apply</button></form></details>
+    <a class="button secondary" href="${e(`/c/${category.id}/export?${exportParams}`)}" download>Export to Excel</a></div>` : ''}
   ${contents}
   ${pages > 1 ? `<nav class="pagination" aria-label="Item pages">
     ${pageNumber > 1 ? collectionLink(category.id, params, { page: String(pageNumber - 1) }, 'Previous') : ''}

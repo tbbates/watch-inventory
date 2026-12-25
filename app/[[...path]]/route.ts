@@ -2,7 +2,7 @@ import { attachmentGet, attachmentPost } from '../../lib/attachments.ts';
 import { authGet, authPost } from '../../lib/auth.ts';
 import { blogGet, blogSave } from '../../lib/blog.ts';
 import { categoriesGet, categoriesPost } from '../../lib/categories.ts';
-import { categoryList, chooser, itemGet, itemPost } from '../../lib/collection.ts';
+import { categoryExport, categoryList, chooser, itemGet, itemPost } from '../../lib/collection.ts';
 import { assertOrigin, currentMember, database, html, HttpError, noCache, redirect, requireMember } from '../../lib/http.ts';
 import { exportCollection, iconGet, photoAction, photoGet, photosRemove, upload } from '../../lib/media.ts';
 import { InputError, uuid } from '../../lib/model.ts';
@@ -48,6 +48,7 @@ export async function GET(request: Request) {
     if (section === 'categories') return await categoriesGet(db, member, parts, url);
     if (section === 'c' && uuid(p1)) {
       if (!p2) return await categoryList(db, member, p1, url.searchParams);
+      if (p2 === 'export' && !p3) return await categoryExport(db, member, p1, url.searchParams);
       if (p2 === 'new' || (uuid(p2) && (!p3 || p3 === 'edit'))) return await itemGet(db, member, p1, p2, p3, url);
     }
     if (section === 'sharing' && !p1) return await sharingGet(db, member, request, url);

@@ -145,3 +145,11 @@ export function attachmentDisposition(filename: string) {
 
 // Raster images only: SVG can carry script, so it stays a download.
 export const isImageName = (filename: string | null) => /\.(jpe?g|png|webp|avif|gif)$/i.test(filename ?? '');
+
+// Table columns: every field unless the query names some via cols=<field id>.
+// An empty cols= marks an explicit choice, so unchecking everything sticks.
+export function tableColumns(fields: CategoryField[], params: URLSearchParams) {
+  if (!params.has('cols')) return fields;
+  const chosen = new Set(params.getAll('cols'));
+  return fields.filter((f) => chosen.has(f.id));
+}

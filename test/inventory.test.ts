@@ -102,3 +102,25 @@ test('isImageName matches raster images only (no svg)', async () => {
   for (const name of ['a.jpg', 'B.JPEG', 'c.png', 'd.webp', 'e.avif', 'f.gif']) assert.equal(isImageName(name), true);
   for (const name of ['x.svg', 'y.pdf', 'jpg', null]) assert.equal(isImageName(name), false);
 });
+
+test('tableColumns: all fields by default, else only chosen, in field order', async () => {
+  const { tableColumns } = await import('../lib/model.ts');
+  const fields = [field({ id: 'a' }), field({ id: 'b' }), field({ id: 'c' })];
+  assert.deepEqual(tableColumns(fields, new URLSearchParams()).map((f) => f.id), ['a', 'b', 'c']);
+  assert.deepEqual(tableColumns(fields, new URLSearchParams('cols=&cols=c&cols=a')).map((f) => f.id), ['a', 'c']);
+  assert.deepEqual(tableColumns(fields, new URLSearchParams('cols=')), []);
+});
+
+test('xlsx writes a workbook with escaped strings and numeric cells', async () => {
+  const { xlsx } = await import('../lib/xlsx.ts');
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const files = unzipSync(xlsx('Rings/Bands', [['Name', 'Size'], ['<Gold> & "Co"', 7.5], [null, '']]));
+  for (const part of ['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/worksheets/sheet1.xml']) {
+    assert.ok(files[part], part);
+  }
+  const sheet = strFromU8(files['xl/worksheets/sheet1.xml']);
+  assert.match(sheet, /<c r="A2" t="inlineStr"><is><t xml:space="preserve">&lt;Gold&gt; &amp; &quot;Co&quot;<\/t><\/is><\/c>/);
+  assert.match(sheet, /<c r="B2"><v>7.5<\/v><\/c>/);
+  assert.doesNotMatch(sheet, /r="A3"/);
+  assert.match(strFromU8(files['xl/workbook.xml']), /name="Rings_Bands"/);
+});

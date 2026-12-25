@@ -97,6 +97,9 @@ textarea { resize: vertical; }
 .filter-actions { justify-content: flex-end; }
 .collection-toolbar { display: flex; justify-content: space-between; align-items: center; margin: 1.35rem 0 .9rem; gap: 1rem; }
 .collection-toolbar p { margin: 0; color: var(--muted); }
+.table-tools { display: flex; justify-content: space-between; align-items: start; gap: 1rem; margin-bottom: .9rem; }
+.column-picker summary { cursor: pointer; }
+.column-picker form { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; align-items: center; margin-top: .6rem; }
 .view-switch { gap: 0; border: 1px solid var(--field-border); border-radius: .4rem; overflow: hidden; }
 .view-switch a { color: var(--ink); text-decoration: none; padding: .32rem .75rem; }
 .view-switch a[aria-current] { background: var(--accent); color: var(--accent-ink); }

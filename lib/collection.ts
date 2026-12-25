@@ -1,9 +1,11 @@
 import { categoryAttachments, itemAttachments, removeAttachmentFiles } from './attachments.ts';
-import { ensure, html, HttpError, redirect } from './http.ts';
+import { ensure, html, HttpError, noCache, redirect } from './http.ts';
 import type { Database } from './http.ts';
-import { canEdit, canView, InputError, itemFromForm, value } from './model.ts';
+import { attachmentDisposition, canEdit, canView, displayFieldValue, InputError, itemFromForm, tableColumns, value } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member } from './model.ts';
 import { categoryGrid, itemDetail, itemForm, itemJournal, itemList, page } from './views.ts';
+import { xlsx } from './xlsx.ts';
+import type { Cell } from './xlsx.ts';
 
 const PAGE_SIZE = 24;
 
@@ -58,18 +60,66 @@ export async function chooser(db: Database, member: Member) {
   return html(page('My Collection', categoryGrid(member, categories), member));
 }
 
+// Items in a category filtered by q= and ordered by sort=, shared by the list and export.
+function itemQuery(db: Database, categoryId: string, params: URLSearchParams) {
+  const sort = params.get('sort') === 'title' ? 'title' : 'recent';
+  const search = (params.get('q') || '').trim().slice(0, 120);
+  let query = db.from('items').select('*', { count: 'exact' }).eq('category_id', categoryId);
+  if (search) query = query.ilike('title', `%${search.replace(/[\\%_]/g, '\\$&')}%`);
+  return query.order(sort === 'title' ? 'title' : 'created_at', { ascending: sort === 'title' }).order('id');
+}
+
+// Page through a query past the Data API's per-request row cap.
+async function allRows<T>(build: () => { range: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }> }) {
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    const batch = (ensure(await build().range(offset, offset + 999)) ?? []) as T[];
+    rows.push(...batch);
+    if (batch.length < 1000) return rows;
+  }
+}
+
+// GET /c/<category>/export: the table view (same search, sort, columns) as .xlsx.
+export async function categoryExport(db: Database, member: Member, categoryId: string, params: URLSearchParams) {
+  const category = await getCategory(db, categoryId);
+  requireViewer(member, categoryId);
+  const columns = tableColumns(await getFields(db, categoryId), params);
+  const items = await allRows<Item>(() => itemQuery(db, categoryId, params));
+  const values: ItemValue[] = [];
+  for (let i = 0; i < items.length; i += 100) {
+    const ids = items.slice(i, i + 100).map((item) => item.id);
+    values.push(...await allRows<ItemValue>(() => db.from('item_values').select('*').in('item_id', ids).order('item_id').order('field_id')));
+  }
+  const byItem = new Map<string, Map<string, ItemValue>>();
+  for (const v of values) {
+    if (!byItem.has(v.item_id!)) byItem.set(v.item_id!, new Map());
+    byItem.get(v.item_id!)!.set(v.field_id, v);
+  }
+  const amount = (raw: string | null | undefined) => (raw == null || raw === '' ? null : Number(raw));
+  const header = ['Name', ...columns.flatMap((f) => (f.field_type === 'money' ? [f.label, `${f.label} currency`] : [f.label]))];
+  const rows: Cell[][] = items.map((item) => [item.title, ...columns.flatMap((f): Cell[] => {
+    const v = byItem.get(item.id)?.get(f.id);
+    if (f.field_type === 'money') return [amount(v?.value_number), v?.value_currency];
+    if (f.field_type === 'number') return [amount(v?.value_number)];
+    if (f.field_type === 'date') return [v?.value_date];
+    return [displayFieldValue(f, v)];
+  })]);
+  return new Response(xlsx(category.name, [header, ...rows]), {
+    headers: {
+      ...noCache,
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': attachmentDisposition(`${category.name}.xlsx`),
+    },
+  });
+}
+
 export async function categoryList(db: Database, member: Member, categoryId: string, params: URLSearchParams) {
   const category = await getCategory(db, categoryId);
   requireViewer(member, categoryId);
   const fields = await getFields(db, categoryId);
   const pageNumber = Math.min(1000000, Math.max(1, parseInt(params.get('page') || '', 10) || 1));
-  const sort = params.get('sort') === 'title' ? 'title' : 'recent';
-  const search = (params.get('q') || '').trim().slice(0, 120);
-  let query = db.from('items').select('*', { count: 'exact' }).eq('category_id', categoryId);
-  if (search) query = query.ilike('title', `%${search.replace(/[\\%_]/g, '\\$&')}%`);
   const offset = (pageNumber - 1) * PAGE_SIZE;
-  const result = await query.order(sort === 'title' ? 'title' : 'created_at', { ascending: sort === 'title' })
-    .order('id').range(offset, offset + PAGE_SIZE - 1);
+  const result = await itemQuery(db, categoryId, params).range(offset, offset + PAGE_SIZE - 1);
   const items = (ensure(result) ?? []) as Item[];
   const ids = items.map((item) => item.id);
   const [values, photos] = ids.length
