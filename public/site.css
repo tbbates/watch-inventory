@@ -137,6 +137,9 @@ th { color: var(--muted); }
 .bulk-remove { display: none; margin-top: 1rem; }
 .photos-section:has(.photo-pick:checked) .bulk-remove { display: block; }
 .detail-photos figure:first-child, .detail-photos > .watch-frame { grid-column: 1 / -1; }
+.entry-photos { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: .6rem 0; }
+.entry-photos figure:first-child { grid-column: auto; }
+.entry-photos figure.cover { grid-column: 1 / -1; }
 .detail-photos img { width: 100%; aspect-ratio: 5 / 4; object-fit: contain; background: var(--frame); border-radius: .5rem; }
 .specs { margin: 0 0 1.7rem; }
 .specs > div { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; padding: .5rem 0; border-top: 1px solid var(--line); }

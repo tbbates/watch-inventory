@@ -17,7 +17,7 @@ export type ItemPhoto = { id: string; item_id: string; path: string; filename: s
 export type Entry = { id: string; author_email: string; body: string; created_at: string };
 export type Attachment = {
   id: string; category_id: string | null; item_id: string | null; entry_id: string | null;
-  path: string | null; filename: string | null; url: string | null; label: string | null; created_at: string;
+  path: string | null; filename: string | null; url: string | null; label: string | null; is_cover: boolean; created_at: string;
 };
 export type Grant = { category_id: string; role: 'editor' | 'viewer' };
 export type Post = {
@@ -142,3 +142,6 @@ export function attachmentDisposition(filename: string) {
   const encoded = encodeURIComponent(filename).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
+
+// Raster images only: SVG can carry script, so it stays a download.
+export const isImageName = (filename: string | null) => /\.(jpe?g|png|webp|avif|gif)$/i.test(filename ?? '');

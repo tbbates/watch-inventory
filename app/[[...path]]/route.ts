@@ -44,7 +44,7 @@ export async function GET(request: Request) {
       throw new HttpError(401, 'Sign in with an account that has collection access.');
     }
     if (!section) return await chooser(db, member);
-    if (section === 'files' && uuid(p1) && !p2) return await attachmentGet(db, member, p1);
+    if (section === 'files' && uuid(p1) && !p2) return await attachmentGet(db, member, p1, url.searchParams.has('view'));
     if (section === 'categories') return await categoriesGet(db, member, parts, url);
     if (section === 'c' && uuid(p1)) {
       if (!p2) return await categoryList(db, member, p1, url.searchParams);

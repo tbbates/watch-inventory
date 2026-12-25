@@ -1,4 +1,4 @@
-import { canEdit, dateLabel, displayFieldValue, escape as e } from './model.ts';
+import { canEdit, dateLabel, displayFieldValue, escape as e, isImageName } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member, Post } from './model.ts';
 
 export function page(title: string, content: string, member?: Member | null) {
@@ -238,6 +238,20 @@ function attachmentForms(base: string, entryId = '') {
     <button class="button secondary">Add link</button></form>`;
 }
 
+// Journal entry attachments: images as a gallery (cover first and full width), the rest as a list.
+function entryAttachments(base: string, attachments: Attachment[], editable: boolean) {
+  const images = attachments.filter((a) => a.path && isImageName(a.filename))
+    .sort((a, b) => Number(b.is_cover) - Number(a.is_cover));
+  const others = attachments.filter((a) => !images.includes(a));
+  return `${images.length ? `<div class="detail-photos entry-photos">${images.map((a) => `<figure${a.is_cover ? ' class="cover"' : ''}>
+    <a href="/files/${a.id}?view" target="_blank" rel="noopener"><img src="/files/${a.id}?view" alt="${e(a.filename)}" loading="lazy"></a>
+    ${editable ? `<form class="photo-remove" method="post" action="${base}/${a.id}/remove" data-confirm="Remove this image?">
+      <button class="photo-x" aria-label="Remove image">&times;</button></form>
+    <form class="photo-cover" method="post" action="${base}/${a.id}/cover">
+      <button class="text-button" ${a.is_cover ? 'disabled' : ''}>${a.is_cover ? 'Cover image' : 'Set as cover'}</button></form>` : ''}
+    </figure>`).join('')}</div>` : ''}${attachmentList(base, others, editable)}`;
+}
+
 function attachmentsSection(base: string, attachments: Attachment[], editable: boolean) {
   return `<section class="section" id="attachments"><h2>Files &amp; links</h2>
     ${attachmentList(base, attachments, editable) || '<p class="muted">No files or links yet.</p>'}
@@ -254,8 +268,8 @@ export function itemJournal(categoryId: string, item: Item, entries: Entry[], at
       <button class="button">Add entry</button></form>` : ''}
     ${entries.length ? `<ol class="journal-list">${entries.map((entry) => `<li><time datetime="${e(entry.created_at)}">${dateLabel(entry.created_at)}</time>
       <span>${e(entry.author_email)}</span><p class="prose">${e(entry.body)}</p>
-      ${attachmentList(base, attachments.filter((a) => a.entry_id === entry.id), editable)}
-      ${editable ? `<details class="attach"><summary>Attach a file or link</summary>${attachmentForms(base, entry.id)}</details>` : ''}</li>`).join('')}</ol>` :
+      ${entryAttachments(base, attachments.filter((a) => a.entry_id === entry.id), editable)}
+      ${editable ? `<details class="attach"><summary>Add images, files, or links</summary>${attachmentForms(base, entry.id)}</details>` : ''}</li>`).join('')}</ol>` :
       '<p class="muted">No journal entries yet.</p>'}</section>`;
 }
 

@@ -1,11 +1,12 @@
 import { getCategory, getItem, requireEditor } from './collection.ts';
 import { ensure, HttpError, noCache, redirect } from './http.ts';
 import type { Database } from './http.ts';
-import { attachmentDisposition, InputError, linkFromForm, uuid, value } from './model.ts';
+import { attachmentDisposition, InputError, isImageName, linkFromForm, uuid, value } from './model.ts';
 import type { Attachment, Member } from './model.ts';
 
 const maxSize = 20 * 1024 * 1024;
 const objectPath = /^[ci]\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/i;
+const inlineTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif'];
 
 export function categoryAttachments(db: Database, categoryId: string) {
   return db.from('attachments').select('*').eq('category_id', categoryId).order('created_at');
@@ -64,6 +65,15 @@ export async function attachmentPost(db: Database, member: Member, categoryId: s
     return redirect(back);
   }
 
+  if (itemId && uuid(action) && extra === 'cover') {
+    const row = ensure(await db.from('attachments').select('id,entry_id,filename').eq('id', action).eq('item_id', itemId)
+      .not('entry_id', 'is', null).not('path', 'is', null).maybeSingle()) as Pick<Attachment, 'id' | 'entry_id' | 'filename'> | null;
+    if (!row || !isImageName(row.filename)) throw new HttpError(404, 'This image could not be found.');
+    ensure(await db.from('attachments').update({ is_cover: false }).eq('entry_id', row.entry_id!).eq('is_cover', true).neq('id', row.id));
+    ensure(await db.from('attachments').update({ is_cover: true }).eq('id', row.id));
+    return redirect(`/c/${categoryId}/${itemId}#journal`);
+  }
+
   if (uuid(action) && extra === 'remove') {
     const query = db.from('attachments').select('id,path,entry_id').eq('id', action);
     const row = ensure(await (itemId ? query.eq('item_id', itemId) : query.eq('category_id', categoryId)).maybeSingle()) as
@@ -76,19 +86,21 @@ export async function attachmentPost(db: Database, member: Member, categoryId: s
   throw new HttpError(404, 'That action is unavailable.');
 }
 
-// GET /files/<id>: always a download, never rendered inline.
-export async function attachmentGet(db: Database, member: Member | null, id: string) {
+// GET /files/<id>: a download, except raster images when inline is asked for.
+export async function attachmentGet(db: Database, member: Member | null, id: string, inline = false) {
   if (!member) return new Response(null, { status: 404, headers: noCache });
   const row = ensure(await db.from('attachments').select('path,filename').eq('id', id).not('path', 'is', null).maybeSingle()) as
     { path: string; filename: string } | null;
   if (!row) return new Response(null, { status: 404, headers: noCache });
   const { data: file, error } = await db.storage.from('attachments').download(row.path);
   if (error || !file) return new Response(null, { status: 404, headers: noCache });
+  const type = file.type?.split(';')[0] || '';
+  const show = inline && isImageName(row.filename) && inlineTypes.includes(type);
   return new Response(file.stream(), {
     headers: {
       ...noCache,
-      'Content-Type': 'application/octet-stream',
-      'Content-Disposition': attachmentDisposition(row.filename),
+      'Content-Type': show ? type : 'application/octet-stream',
+      'Content-Disposition': show ? 'inline' : attachmentDisposition(row.filename),
       'Content-Security-Policy': "default-src 'none'; sandbox",
     },
   });

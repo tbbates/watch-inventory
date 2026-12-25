@@ -96,3 +96,9 @@ test('attachmentDisposition forces download with a safe filename', async () => {
   assert.equal(attachmentDisposition('Rëceipt "1".pdf'),
     `attachment; filename="R_ceipt__1_.pdf"; filename*=UTF-8''R%C3%ABceipt%20%221%22.pdf`);
 });
+
+test('isImageName matches raster images only (no svg)', async () => {
+  const { isImageName } = await import('../lib/model.ts');
+  for (const name of ['a.jpg', 'B.JPEG', 'c.png', 'd.webp', 'e.avif', 'f.gif']) assert.equal(isImageName(name), true);
+  for (const name of ['x.svg', 'y.pdf', 'jpg', null]) assert.equal(isImageName(name), false);
+});
