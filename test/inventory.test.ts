@@ -56,6 +56,30 @@ test('HTML output escapes journal text and user-provided attributes', async () =
   assert.equal(escape('<a title="x&y">Bob' + "'s" + '</a>'), '&lt;a title=&quot;x&amp;y&quot;&gt;Bob&#39;s&lt;/a&gt;');
 });
 
+test('markdown renders formatting and keeps single line breaks', async () => {
+  const { markdown } = await import('../lib/views.ts');
+  const out = markdown('**bold** _it_\nnext line\n\n- one\n- two');
+  assert.match(out, /<strong>bold<\/strong> <em>it<\/em><br>/);
+  assert.match(out, /<ul>\s*<li>one<\/li>/);
+});
+
+test('markdown escapes raw HTML and drops unsafe links and images', async () => {
+  const { markdown } = await import('../lib/views.ts');
+  const out = markdown('<script>x</script> <b onclick="y">b</b>\n\n[bad](javascript:alert(1)) ![p](https://e.test/p.png) [ok](https://e.test)');
+  assert.doesNotMatch(out, /<script|<b |<img|javascript:/);
+  assert.match(out, /&lt;script&gt;/);
+  assert.match(out, /bad p <a href="https:\/\/e.test">ok<\/a>/);
+});
+
+test('journal entries and blog posts render markdown', async () => {
+  const { itemJournal, blogPost } = await import('../lib/views.ts');
+  const item = { id: 'i', category_id: 'A', title: 'T' } as never;
+  const entries = [{ id: 'e1', item_id: 'i', author_email: 'a@b.test', body: '**hi**', created_at: '2026-01-01T00:00:00Z' }] as never;
+  const owner = { role: 'owner', grants: {} } as never;
+  assert.match(itemJournal('A', item, entries, [], owner), /<strong>hi<\/strong>/);
+  assert.match(blogPost({ ...samplePost, body: '# Title' }), /<h1>Title<\/h1>/);
+});
+
 const samplePost = {
   id: '11111111-1111-1111-1111-111111111111', slug: 'my-first-watch', title: 'My First Watch',
   body: 'Body text', published_at: '2026-01-01T00:00:00.000Z', discussion_enabled: true,

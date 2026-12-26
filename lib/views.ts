@@ -1,5 +1,17 @@
 import { canEdit, dateLabel, displayFieldValue, escape as e, isImageName, tableColumns } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member, Post } from './model.ts';
+import { Marked } from 'marked';
+
+// Raw HTML is escaped, images are dropped, and only http(s)/mailto links survive.
+const md = new Marked({ gfm: true, breaks: true, renderer: {
+  html: ({ text }) => e(text),
+  image: ({ text }) => e(text),
+  link(token) { return /^(https?:|mailto:)/i.test(token.href) ? false : this.parser.parseInline(token.tokens); },
+} });
+
+export function markdown(source: string) {
+  return md.parse(source, { async: false });
+}
 
 export function page(title: string, content: string, member?: Member | null) {
   return `<!doctype html>
@@ -283,7 +295,7 @@ export function itemJournal(categoryId: string, item: Item, entries: Entry[], at
       <label>New entry<textarea name="body" required maxlength="12000" rows="4"></textarea></label>
       <button class="button">Add entry</button></form>` : ''}
     ${entries.length ? `<ol class="journal-list">${entries.map((entry) => `<li><time datetime="${e(entry.created_at)}">${dateLabel(entry.created_at)}</time>
-      <span>${e(entry.author_email)}</span><p class="prose">${e(entry.body)}</p>
+      <span>${e(entry.author_email)}</span><div class="markdown">${markdown(entry.body)}</div>
       ${entryAttachments(base, attachments.filter((a) => a.entry_id === entry.id), editable)}
       ${editable ? `<details class="attach"><summary>Edit entry</summary><form method="post" action="/c/${categoryId}/${item.id}/journal/${entry.id}" class="stack">
         <textarea name="body" required maxlength="12000" rows="4" aria-label="Entry text">${e(entry.body)}</textarea>
@@ -358,7 +370,7 @@ export function blogPost(post: Post, preview = false) {
     ${preview ? '<p class="notice">Preview</p>' : ''}
     <header><h1>${e(post.title)}</h1>${post.published_at ? `<time datetime="${e(post.published_at)}">${dateLabel(post.published_at)}</time>` : ''}</header>
     ${post.image_path ? `<img class="article-image" src="/media/blog/${post.id}" alt="Image for ${e(post.title)}">` : ''}
-    <div class="article-body prose">${e(post.body)}</div>
+    <div class="article-body markdown">${markdown(post.body)}</div>
     ${!preview && post.discussion_enabled && configured ? `<details class="discussion" data-utterances-repo="${e(repo)}" data-utterances-term="${e(post.slug)}">
     <summary>Discussion</summary><div class="discussion-embed"></div></details>` : ''}
     </article>`;
