@@ -213,3 +213,27 @@ test('two-factor pages escape values and keep the password return', async () => 
   assert.doesNotMatch(mfaChallenge(factors, ''), /name="then"/);
   assert.match(mfaSettings(owner, factors, ''), /&lt;b&gt;Phone&lt;\/b&gt;[\s\S]*always needs at least one/);
 });
+
+test('tags: chips escape, editors get add/remove, the list filters by tag', async () => {
+  const { itemDetail, itemList, tagPage } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'Watches', icon_path: null, icon_title: null, hide_name: false, position: 0 };
+  const item = { id: 'i', category_id: 'A', title: 'T', created_at: '' };
+  const tags = [{ id: 't1', name: '<b>Gift</b>' }];
+  const editor = { user_id: 'm', email: 'm', role: 'member', access: { A: 'editor' } } as any;
+  const edit = itemDetail(cat, [], item, [], [], [], [], editor, '', tags, tags);
+  assert.match(edit, /&lt;b&gt;Gift&lt;\/b&gt;/);
+  assert.match(edit, /action="\/c\/A\/i\/tags\/t1\/remove"/);
+  assert.match(edit, /action="\/c\/A\/i\/tags"[\s\S]*<datalist id="tag-names"><option value="&lt;b&gt;Gift&lt;\/b&gt;">/);
+  const view = itemDetail(cat, [], item, [], [], [], [], member, '', tags, []);
+  assert.match(view, /href="\/tags\/t1"/);
+  assert.doesNotMatch(view, /tags\/t1\/remove|name="tags"/);
+
+  const list = itemList(member, cat, [], [item], [], [], new URLSearchParams('tag=t1&view=table'), 1, 1, 24, [], new Map([['i', tags]]), tags);
+  assert.match(list, /<select name="tag"><option value="">Any<\/option><option value="t1" selected>/);
+  assert.match(list, /href="\/c\/A\/export\?tag=t1"/);
+  assert.match(list, /<td><a href="\/c\/A\/i">T<\/a><ul class="tags">/);
+
+  const items = [{ id: 'i', title: 'T', category_id: 'A', category: 'Watches' }];
+  assert.match(tagPage(owner, tags[0], items, [{ id: 't2', name: 'Other' }], ''), /tags\/t1\/rename[\s\S]*tags\/t1\/merge[\s\S]*tags\/t1\/delete/);
+  assert.doesNotMatch(tagPage(member, tags[0], items, [], ''), /rename|merge|delete/);
+});

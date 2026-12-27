@@ -16,6 +16,7 @@ export type CategoryField = {
   options: string[] | null; position: number; required: boolean;
 };
 export type Item = { id: string; category_id: string; title: string; created_at: string };
+export type Tag = { id: string; name: string };
 export type ItemValue = {
   item_id?: string; field_id: string;
   value_text?: string | null; value_number?: string | null; value_date?: string | null;

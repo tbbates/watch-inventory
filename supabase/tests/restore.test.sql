@@ -36,6 +36,8 @@ returns jsonb language sql as $$
     'fields', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.category_fields t),
     'items', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.items t),
     'values', (select coalesce(jsonb_agg(to_jsonb(t) order by item_id, field_id), '[]') from public.item_values t),
+    'tags', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.tags t),
+    'item_tags', (select coalesce(jsonb_agg(to_jsonb(t) order by item_id, tag_id), '[]') from public.item_tags t),
     'photos', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.item_photos t),
     'journal', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.journal_entries t),
     'attachments', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.attachments t),
@@ -63,6 +65,9 @@ insert into public.items (id, category_id, title, created_at) values
   ('10000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-000000000001', 'Alpha item', '2026-01-02T03:04:05Z');
 insert into public.item_values (item_id, field_id, value_text)
   values ('10000000-0000-0000-0000-0000000000a1', 'f0000000-0000-0000-0000-0000000000fa', 'Gold');
+insert into public.tags (id, name, created_by) values
+  ('60000000-0000-0000-0000-000000000001', 'Serviced', '00000000-0000-0000-0000-000000000002');
+insert into public.item_tags (item_id, tag_id) values ('10000000-0000-0000-0000-0000000000a1', '60000000-0000-0000-0000-000000000001');
 insert into public.item_photos (id, item_id, path, filename, is_cover) values
   ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1',
    '10000000-0000-0000-0000-0000000000a1/bbbbbbbb-0000-0000-0000-000000000001.jpg', 'one.jpg', true);
@@ -107,13 +112,14 @@ select pg_temp.fails($q$select public.restore_collection('{"version":1}', false)
 reset role;
 delete from public.blog_posts;
 delete from public.categories;
-delete from public.collection_invites;
+delete from public.collection_invites; -- the tag stays behind, unused
 insert into public.categories (name, position) values ('Seeded', 0);
 set local role authenticated;
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test');
 
 create temp table dry as select public.restore_collection((select manifest from backup), false) as r;
 select pg_temp.check((select r ->> 'applied' from dry) = 'false', 'dry run reports not applied');
+select pg_temp.check((select (r ->> 'tags')::int = 1 and (r ->> 'item_tags')::int = 1 from dry), 'dry run counts tags');
 select pg_temp.check((select (r ->> 'items')::int = 1 and (r ->> 'attachments')::int = 2 and (r ->> 'journal')::int = 1
   and (r ->> 'grants_restored')::int = 1 and (r ->> 'grants_as_invites')::int = 1 from dry), 'dry run counts');
 select pg_temp.check((select r -> 'removed_categories' = '["Seeded"]' from dry), 'dry run lists replaced categories');

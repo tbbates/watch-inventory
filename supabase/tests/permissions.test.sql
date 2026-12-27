@@ -35,7 +35,8 @@ insert into auth.users (id, email, email_confirmed_at) values
   ('00000000-0000-0000-0000-000000000002', 'member@example.test', now()),
   ('00000000-0000-0000-0000-000000000004', 'Unconfirmed@example.test', null),
   ('00000000-0000-0000-0000-000000000005', 'outsider@example.test', now()),
-  ('00000000-0000-0000-0000-000000000006', 'new@example.test', now());
+  ('00000000-0000-0000-0000-000000000006', 'new@example.test', now()),
+  ('00000000-0000-0000-0000-000000000003', 'viewer@example.test', now());
 
 -- Categories A, B, C each with one text field.
 insert into public.categories (id, name, position) values
@@ -75,10 +76,23 @@ insert into public.attachments (id, item_id, entry_id, path, filename, url, cate
 -- Owner and one member: editor on Alpha, viewer on Beta, no access to Gamma.
 insert into public.members (user_id, email, role) values
   ('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'owner'),
-  ('00000000-0000-0000-0000-000000000002', 'member@example.test', 'member');
+  ('00000000-0000-0000-0000-000000000002', 'member@example.test', 'member'),
+  ('00000000-0000-0000-0000-000000000003', 'viewer@example.test', 'member');
 insert into public.member_categories (user_id, category_id, role) values
   ('00000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'editor'),
-  ('00000000-0000-0000-0000-000000000002', 'b0000000-0000-0000-0000-000000000002', 'viewer');
+  ('00000000-0000-0000-0000-000000000002', 'b0000000-0000-0000-0000-000000000002', 'viewer'),
+  ('00000000-0000-0000-0000-000000000003', 'b0000000-0000-0000-0000-000000000002', 'viewer');
+
+-- Tags: one only on Alpha, one only on Gamma, one shared by Alpha and Beta.
+insert into public.tags (id, name, created_by) values
+  ('60000000-0000-0000-0000-0000000000a1', 'alpha-only', '00000000-0000-0000-0000-000000000001'),
+  ('60000000-0000-0000-0000-0000000000c3', 'gamma-only', '00000000-0000-0000-0000-000000000001'),
+  ('60000000-0000-0000-0000-0000000000ab', 'shared', '00000000-0000-0000-0000-000000000001');
+insert into public.item_tags (item_id, tag_id) values
+  ('10000000-0000-0000-0000-0000000000a1', '60000000-0000-0000-0000-0000000000a1'),
+  ('10000000-0000-0000-0000-0000000000c3', '60000000-0000-0000-0000-0000000000c3'),
+  ('10000000-0000-0000-0000-0000000000a1', '60000000-0000-0000-0000-0000000000ab'),
+  ('10000000-0000-0000-0000-0000000000b2', '60000000-0000-0000-0000-0000000000ab');
 
 -- Invites: unconfirmed (no match), new (editor on Alpha).
 insert into public.collection_invites (email) values ('unconfirmed@example.test'), ('new@example.test');
@@ -239,19 +253,66 @@ select pg_temp.denied($q$insert into public.blog_posts (slug, title, body) value
 select pg_temp.denied($q$insert into public.categories (name, position) values ('New', 9)$q$,
   'non-owner cannot create categories');
 
+-- Tags as the member (editor on Alpha, viewer on Beta).
+select pg_temp.check_permission((select array_agg(name order by name) from public.tags) = array['alpha-only', 'shared'],
+  'member sees only tags on items they can see');
+create temp table added on commit drop as
+  select * from public.add_item_tags('10000000-0000-0000-0000-0000000000a1', array['Gamma-Only', '  New   tag ', 'shared']);
+grant select on added to authenticated;
+select pg_temp.check_permission((select array_agg(name || ':' || created order by name) from added)
+  = array['gamma-only:false', 'New tag:true', 'shared:false'], 'editor adds tags, reusing names case-insensitively');
+select pg_temp.check_permission((select count(*) from public.add_item_tags('10000000-0000-0000-0000-0000000000a1', array['shared'])) = 1
+  and (select count(*) from public.item_tags where item_id = '10000000-0000-0000-0000-0000000000a1') = 4, 'adding a tag twice changes nothing');
+select pg_temp.check_permission(exists (select from public.tags where name = 'gamma-only'),
+  'a tag becomes visible once it is on an item the member can see');
+delete from public.item_tags where item_id = '10000000-0000-0000-0000-0000000000a1'
+  and tag_id = (select tag_id from added where name = 'New tag');
+select pg_temp.check_permission(exists (select from public.tags where name = 'New tag'), 'the creator still sees an unused tag');
+select pg_temp.denied($q$select public.add_item_tags('10000000-0000-0000-0000-0000000000b2', array['x'])$q$, 'viewer cannot tag items');
+select pg_temp.denied($q$select public.add_item_tags('10000000-0000-0000-0000-0000000000c3', array['x'])$q$, 'member cannot tag ungranted items');
+select pg_temp.denied($q$insert into public.tags (name) values ('direct')$q$, 'tags are not inserted directly');
+select pg_temp.denied($q$insert into public.item_tags (item_id, tag_id)
+  values ('10000000-0000-0000-0000-0000000000b2', '60000000-0000-0000-0000-0000000000a1')$q$, 'viewer cannot attach tags directly');
+delete from public.item_tags where item_id = '10000000-0000-0000-0000-0000000000b2';
+update public.tags set name = 'renamed' where name = 'shared';
+delete from public.tags where name = 'alpha-only';
+select pg_temp.denied($q$select public.merge_tags('60000000-0000-0000-0000-0000000000a1', '60000000-0000-0000-0000-0000000000ab')$q$,
+  'only the owner merges tags');
+reset role;
+select pg_temp.check_permission((select count(*) from public.item_tags where item_id = '10000000-0000-0000-0000-0000000000b2') = 1
+  and exists (select from public.tags where name = 'shared') and exists (select from public.tags where name = 'alpha-only'),
+  'non-owners cannot remove view-only tags, rename or delete tags');
+set local role authenticated;
+
+-- Viewer of Beta only: never sees tag names used only elsewhere.
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000003', 'viewer@example.test');
+select pg_temp.check_permission((select array_agg(name order by name) from public.tags) = array['shared'],
+  'a Beta viewer sees only tags on Beta items');
+select pg_temp.check_permission((select array_agg(item_id::text) from public.item_tags) = array['10000000-0000-0000-0000-0000000000b2'],
+  'a Beta viewer sees only Beta item tags');
+
 -- Owner sees and manages everything.
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test');
 -- Migrations seed five categories, so count only the fixtures.
 select pg_temp.check_permission((select count(*) from public.categories where name in ('Alpha', 'Beta', 'Gamma')) = 3,
   'owner sees all categories');
 select pg_temp.check_permission((select count(*) from public.items) >= 3, 'owner sees all items');
-select pg_temp.check_permission((select count(*) from public.members) = 3, 'owner can read the roster');
+select pg_temp.check_permission((select count(*) from public.members) = 4, 'owner can read the roster');
 select pg_temp.check_permission((select item_id from public.blog_posts where slug = 'published') =
   '10000000-0000-0000-0000-0000000000a1', 'owner can read the private blog association');
 insert into public.categories (id, name, position) values ('d0000000-0000-0000-0000-000000000004', 'Delta', 3);
 delete from public.categories where id = 'd0000000-0000-0000-0000-000000000004';
 select pg_temp.check_permission(not exists (select from public.categories where name = 'Delta'),
   'owner can add and remove categories');
+select pg_temp.check_permission((select count(*) from public.tags) = 4, 'owner sees every tag');
+update public.tags set name = 'Everywhere' where name = 'shared';
+select public.merge_tags('60000000-0000-0000-0000-0000000000a1', '60000000-0000-0000-0000-0000000000ab');
+select pg_temp.check_permission(not exists (select from public.tags where name = 'alpha-only')
+  and (select count(*) from public.item_tags where tag_id = '60000000-0000-0000-0000-0000000000ab') = 2,
+  'owner renames and merges tags');
+delete from public.tags where name = 'gamma-only';
+select pg_temp.check_permission(not exists (select from public.item_tags where tag_id = '60000000-0000-0000-0000-0000000000c3'),
+  'owner deletes a tag and its uses');
 
 -- TAP output for supabase test db (pg_prove). An assertion raises on failure.
 -- Sign-up is by invitation only once the collection has members.

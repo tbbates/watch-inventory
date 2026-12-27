@@ -8,6 +8,7 @@ import { assertOrigin, currentMember, database, html, HttpError, noCache, redire
 import { iconGet, photoAction, photoGet, photosRemove, upload } from '../../lib/media.ts';
 import { InputError, uuid } from '../../lib/model.ts';
 import { sharingGet, sharingPost } from '../../lib/sharing.ts';
+import { itemTagPost, tagsGet, tagsPost } from '../../lib/tags.ts';
 import { issuePage } from '../../lib/views.ts';
 
 export const runtime = 'nodejs';
@@ -54,6 +55,7 @@ export async function GET(request: Request) {
       if (p2 === 'new' || (uuid(p2) && (!p3 || p3 === 'edit'))) return await itemGet(db, member, p1, p2, p3, url);
     }
     if (section === 'sharing' && !p1) return await sharingGet(db, member, request, url);
+    if (section === 'tags' && !p2) return await tagsGet(db, member, p1, url);
     if (section === 'export' && !p1) return await exportCollection(db, member);
     if (section === 'restore' && !p1) return restoreGet(member);
     throw new HttpError(404, 'Check the address or go back to the collection.');
@@ -79,6 +81,7 @@ export async function POST(request: Request) {
     const db = await database();
     const member = await requireMember(db);
     if (section === 'sharing') return await sharingPost(db, member, parts, form);
+    if (section === 'tags' && p1 && p2 && !p3) return await tagsPost(db, member, p1, p2, form);
     if (section === 'categories') {
       if (uuid(p1) && p2 === 'upload') return await upload(db, member, 'category-icon', p1, form);
       return await categoriesPost(db, member, parts, form);
@@ -86,6 +89,7 @@ export async function POST(request: Request) {
     if (section === 'c' && uuid(p1)) {
       if (p2 === 'attachments') return await attachmentPost(db, member, p1, null, p3 ?? '', p4 ?? '', form, url);
       if (uuid(p2) && p3 === 'attachments') return await attachmentPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form, url);
+      if (uuid(p2) && p3 === 'tags') return await itemTagPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form);
       if (uuid(p2) && p3 === 'upload') return await upload(db, member, 'item', p2, form);
       if (uuid(p2) && p3 === 'photos' && p4 === 'remove') return await photosRemove(db, member, p1, p2, form);
       if (uuid(p2) && p3 === 'photos' && uuid(p4)) return await photoAction(db, member, p1, p2, p4, p5);

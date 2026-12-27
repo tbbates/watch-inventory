@@ -1,8 +1,9 @@
 import { categoryAttachments, itemAttachments, removeAttachmentFiles } from './attachments.ts';
 import { ensure, html, HttpError, noCache, redirect } from './http.ts';
 import type { Database } from './http.ts';
-import { attachmentDisposition, canEdit, canView, displayFieldValue, InputError, itemFromForm, tableColumns, value } from './model.ts';
+import { attachmentDisposition, canEdit, canView, displayFieldValue, InputError, itemFromForm, tableColumns, uuid, value } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member } from './model.ts';
+import { categoryTags, tagsForItems, visibleTags } from './tags.ts';
 import { categoryGrid, itemDetail, itemForm, itemJournal, itemList, page } from './views.ts';
 import { xlsx } from './xlsx.ts';
 import type { Cell } from './xlsx.ts';
@@ -64,7 +65,10 @@ export async function chooser(db: Database, member: Member) {
 function itemQuery(db: Database, categoryId: string, params: URLSearchParams) {
   const sort = params.get('sort') === 'title' ? 'title' : 'recent';
   const search = (params.get('q') || '').trim().slice(0, 120);
-  let query = db.from('items').select('*', { count: 'exact' }).eq('category_id', categoryId);
+  const tag = params.get('tag') ?? '';
+  let query = uuid(tag)
+    ? db.from('items').select('*, item_tags!inner(tag_id)', { count: 'exact' }).eq('category_id', categoryId).eq('item_tags.tag_id', tag)
+    : db.from('items').select('*', { count: 'exact' }).eq('category_id', categoryId);
   if (search) query = query.ilike('title', `%${search.replace(/[\\%_]/g, '\\$&')}%`);
   return query.order(sort === 'title' ? 'title' : 'created_at', { ascending: sort === 'title' }).order('id');
 }
@@ -128,8 +132,11 @@ export async function categoryList(db: Database, member: Member, categoryId: str
       ensure(await db.from('item_photos').select('*').in('item_id', ids).order('is_cover', { ascending: false }).order('created_at')) as ItemPhoto[],
     ])
     : [[] as ItemValue[], [] as ItemPhoto[]];
-  const attachments = (ensure(await categoryAttachments(db, categoryId)) ?? []) as Attachment[];
-  return html(page(category.name, itemList(member, category, fields, items, values, photos, params, result.count ?? 0, pageNumber, PAGE_SIZE, attachments), member));
+  const [attachments, tags, filterTags] = await Promise.all([
+    categoryAttachments(db, categoryId), tagsForItems(db, ids), categoryTags(db, categoryId),
+  ]);
+  return html(page(category.name, itemList(member, category, fields, items, values, photos, params, result.count ?? 0, pageNumber, PAGE_SIZE,
+    (ensure(attachments) ?? []) as Attachment[], tags, filterTags), member));
 }
 
 export async function itemGet(db: Database, member: Member, categoryId: string, id: string, mode: string, url: URL) {
@@ -144,15 +151,17 @@ export async function itemGet(db: Database, member: Member, categoryId: string, 
   }
   requireViewer(member, categoryId);
   const item = await getItem(db, id, categoryId);
-  const [values, photos, entries, attachments] = await Promise.all([
+  const [values, photos, entries, attachments, tags, allTags] = await Promise.all([
     getValues(db, id),
     db.from('item_photos').select('*').eq('item_id', id).order('is_cover', { ascending: false }).order('created_at'),
     getEntries(db, id),
     itemAttachments(db, id),
+    tagsForItems(db, [id]),
+    canEdit(member, categoryId) ? visibleTags(db) : Promise.resolve([]),
   ]);
   return html(page(item.title, itemDetail(category, fields, item, ensure(values) as ItemValue[],
     ensure(photos) as ItemPhoto[], ensure(entries) as Entry[], ensure(attachments) as Attachment[], member,
-    url.searchParams.get('message')?.slice(0, 240)), member));
+    url.searchParams.get('message')?.slice(0, 240), tags.get(id) ?? [], allTags), member));
 }
 
 export async function itemPost(db: Database, member: Member, categoryId: string, id: string, action: string, form: FormData, request: Request, entryId?: string) {

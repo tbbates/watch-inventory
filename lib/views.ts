@@ -1,8 +1,8 @@
 import { canEdit, dateLabel, displayFieldValue, escape as e, isImageName, tableColumns } from './model.ts';
-import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member, Post } from './model.ts';
+import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member, Post, Tag } from './model.ts';
+import { Marked } from 'marked';
 
 type Authenticator = { id: string; friendly_name?: string; created_at: string };
-import { Marked } from 'marked';
 
 // Raw HTML is escaped, images are dropped, and only http(s)/mailto links survive.
 const md = new Marked({ gfm: true, breaks: true, renderer: {
@@ -29,7 +29,7 @@ export function page(title: string, content: string, member?: Member | null) {
 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 <a class="wordmark" href="/">Zeit Safe</a></header>
 <div class="shell"><aside id="sidebar" class="sidebar"><nav aria-label="Main navigation">
-${member ? '<a href="/">Collection</a>' : ''}<a href="/blog">Blog</a>
+${member ? '<a href="/">Collection</a><a href="/tags">Tags</a>' : ''}<a href="/blog">Blog</a>
 ${member?.role === 'owner' ? '<a href="/categories">Categories</a><a href="/sharing">Sharing</a>' : ''}
 ${member ? '<a href="/mfa">Two-factor</a><form action="/auth/sign-out" method="post"><button>Sign out</button></form>' : '<a href="/sign-in">Sign in</a>'}
 </nav></aside><main id="main" class="container">${content}</main></div></body></html>`;
@@ -139,13 +139,14 @@ function collectionLink(categoryId: string, params: URLSearchParams, updates: Re
     ${active ? ' aria-current="true"' : ''}>${label}</a>`;
 }
 
-export function itemList(member: Member, category: Category, fields: CategoryField[], items: Item[], values: ItemValue[], photos: ItemPhoto[], params: URLSearchParams, total: number, pageNumber: number, pageSize: number, attachments: Attachment[] = []) {
+export function itemList(member: Member, category: Category, fields: CategoryField[], items: Item[], values: ItemValue[], photos: ItemPhoto[], params: URLSearchParams, total: number, pageNumber: number, pageSize: number, attachments: Attachment[] = [],
+  tags = new Map<string, Tag[]>(), filterTags: Tag[] = []) {
   const table = params.get('view') === 'table';
   const columns = tableColumns(fields, params);
   const chosen = params.getAll('cols');
   const colInputs = params.has('cols') ? ['', ...chosen.filter(Boolean)].map((id) => `<input type="hidden" name="cols" value="${e(id)}">`).join('') : '';
   const exportParams = new URLSearchParams();
-  for (const key of ['q', 'sort']) if (params.get(key)) exportParams.set(key, params.get(key)!);
+  for (const key of ['q', 'sort', 'tag']) if (params.get(key)) exportParams.set(key, params.get(key)!);
   for (const id of params.has('cols') ? ['', ...chosen.filter(Boolean)] : []) exportParams.append('cols', id);
   const byItem = new Map<string, Map<string, ItemValue>>();
   for (const v of values) {
@@ -158,16 +159,16 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
   const addButton = editable ? `<a class="button" href="/c/${category.id}/new">Add to ${e(category.name)}</a>` : '';
 
   const contents = !items.length
-    ? `<div class="empty"><h2>${total === 0 && !params.get('q') ? `No items in ${e(category.name)} yet` : 'No matching items'}</h2>${addButton}</div>`
+    ? `<div class="empty"><h2>${total === 0 && !params.get('q') && !params.get('tag') ? `No items in ${e(category.name)} yet` : 'No matching items'}</h2>${addButton}</div>`
     : table
       ? `<div class="table-wrap"><table><thead><tr><th>Name</th>${columns.map((f) => `<th>${e(f.label)}</th>`).join('')}</tr></thead>
-        <tbody>${items.map((item) => `<tr><td><a href="/c/${category.id}/${item.id}">${e(item.title)}</a></td>
+        <tbody>${items.map((item) => `<tr><td><a href="/c/${category.id}/${item.id}">${e(item.title)}</a>${tagChips(tags.get(item.id))}</td>
         ${columns.map((f) => `<td>${e(displayFieldValue(f, byItem.get(item.id)?.get(f.id)))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
       : `<div class="gallery">${items.map((item) => {
         const cover = covers.get(item.id);
         return `<a href="/c/${category.id}/${item.id}" class="watch-card"><div class="watch-frame">${cover
           ? `<img src="${photoUrl(cover)}" alt="${e(item.title)}" loading="lazy">` : '<span class="photo-placeholder">No photo</span>'}</div>
-          <div class="watch-caption"><h2>${e(item.title)}</h2></div></a>`;
+          <div class="watch-caption"><h2>${e(item.title)}</h2>${tagLabels(tags.get(item.id))}</div></a>`;
       }).join('')}</div>`;
   const pages = Math.ceil(total / pageSize);
 
@@ -179,13 +180,15 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
     <label class="search">Search <input type="search" name="q" value="${e(params.get('q'))}" placeholder="Name"></label>
     <label>Sort by <select name="sort">${[['Recently added', 'recent'], ['Name', 'title']]
       .map(([label, key]) => option(label, key, params.get('sort') ?? 'recent')).join('')}</select></label>
+    ${filterTags.length ? `<label>Tag <select name="tag"><option value="">Any</option>${filterTags
+      .map((t) => option(t.name, t.id, params.get('tag') ?? '')).join('')}</select></label>` : ''}
     <div class="filter-actions"><button class="button secondary">Apply</button><a href="/c/${category.id}">Clear</a></div>
   </form><div class="collection-toolbar"><p>${total} ${total === 1 ? 'item' : 'items'}</p><div class="view-switch">
     ${collectionLink(category.id, params, { view: 'gallery' }, 'Gallery', !table)}${collectionLink(category.id, params, { view: 'table' }, 'Table', table)}
   </div></div>
   ${table ? `<div class="table-tools"><details class="column-picker"><summary>Columns</summary>
     <form method="get" action="/c/${category.id}"><input type="hidden" name="view" value="table">
-    ${['q', 'sort'].map((key) => params.get(key) ? `<input type="hidden" name="${key}" value="${e(params.get(key))}">` : '').join('')}
+    ${['q', 'sort', 'tag'].map((key) => params.get(key) ? `<input type="hidden" name="${key}" value="${e(params.get(key))}">` : '').join('')}
     <input type="hidden" name="cols" value="">
     ${fields.map((f) => `<label class="check"><input type="checkbox" name="cols" value="${f.id}"${columns.includes(f) ? ' checked' : ''}> ${e(f.label)}</label>`).join('')}
     <button class="button secondary">Apply</button></form></details>
@@ -306,7 +309,7 @@ export function itemJournal(categoryId: string, item: Item, entries: Entry[], at
       '<p class="muted">No journal entries yet.</p>'}</section>`;
 }
 
-export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], attachments: Attachment[], member: Member, message = '') {
+export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], attachments: Attachment[], member: Member, message = '', tags: Tag[] = [], allTags: Tag[] = []) {
   const byField = new Map(values.map((v) => [v.field_id, v]));
   const editable = canEdit(member, category.id);
   const specs = fields.map((f) => [f.label, displayFieldValue(f, byField.get(f.id))] as const).filter(([, val]) => val !== '');
@@ -321,6 +324,7 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
     </div><div><p class="manufacturer">${e(category.name)}</p><h1>${e(item.title)}</h1>
       ${editable ? `<p><a class="button secondary" href="/c/${category.id}/${item.id}/edit">Edit item</a></p>` : ''}
       ${specs.length ? `<h2>Details</h2><dl class="specs">${specs.map(([k, val]) => `<div><dt>${e(k)}</dt><dd>${e(val)}</dd></div>`).join('')}</dl>` : ''}
+      ${tagsSection(`/c/${category.id}/${item.id}/tags`, tags, allTags, editable)}
     </div>
   </div>${attachmentsSection(`/c/${category.id}/${item.id}/attachments`, attachments.filter((a) => !a.entry_id), editable)}
   ${itemJournal(category.id, item, entries, attachments, member)}
@@ -455,4 +459,46 @@ export function mfaSettings(member: Member | null, factors: Authenticator[], mes
   return page('Two-factor', `<div class="page-heading"><h1>Two-factor sign-in</h1>
     <a class="button" href="/mfa?add=1">${factors.length ? 'Add a backup authenticator' : 'Turn on two-factor'}</a></div>${notice(message)}
     ${list}${member?.role === 'owner' ? '<p class="muted">The owner account always needs at least one authenticator.</p>' : ''}${recoveryHelp}`, member);
+}
+
+function tagChips(tags: Tag[] = []) {
+  return tags.length ? `<ul class="tags">${tags.map((t) => `<li><a href="/tags/${e(t.id)}">${e(t.name)}</a></li>`).join('')}</ul>` : '';
+}
+
+// Inside a card that is already a link, so plain labels.
+function tagLabels(tags: Tag[] = []) {
+  return tags.length ? `<ul class="tags">${tags.map((t) => `<li>${e(t.name)}</li>`).join('')}</ul>` : '';
+}
+
+function tagsSection(base: string, tags: Tag[], allTags: Tag[], editable: boolean) {
+  if (!editable && !tags.length) return '';
+  const chips = tags.map((t) => `<li><a href="/tags/${e(t.id)}">${e(t.name)}</a>${editable
+    ? `<form method="post" action="${e(`${base}/${t.id}/remove`)}"><button class="tag-remove" aria-label="Remove tag ${e(t.name)}">×</button></form>` : ''}</li>`).join('');
+  return `<section id="tags"><h2>Tags</h2>${tags.length ? `<ul class="tags">${chips}</ul>` : ''}
+    ${editable ? `<form method="post" action="${e(base)}" class="inline-actions">
+      <label>Add tags <input name="tags" list="tag-names" maxlength="500" placeholder="eg: serviced, gift" autocomplete="off"></label>
+      <datalist id="tag-names">${allTags.map((t) => `<option value="${e(t.name)}">`).join('')}</datalist>
+      <button class="button secondary">Add</button></form>` : ''}</section>`;
+}
+
+export function tagIndex(tags: (Tag & { count: number })[]) {
+  return `<div class="page-heading"><h1>Tags</h1></div>
+  ${tags.length ? `<ul class="admin-list">${tags.map((t) => `<li><a href="/tags/${e(t.id)}">${e(t.name)}</a>
+    <span class="muted">${t.count} ${t.count === 1 ? 'item' : 'items'}</span></li>`).join('')}</ul>`
+    : '<p class="muted">No tags yet. Add them on an item page.</p>'}`;
+}
+
+export function tagPage(member: Member, tag: Tag, items: { id: string; title: string; category_id: string; category: string }[], others: Tag[], message: string) {
+  const owner = member.role === 'owner';
+  return `<p><a href="/tags">All tags</a></p><div class="page-heading"><h1>${e(tag.name)}</h1></div>${notice(message)}
+  ${items.length ? `<ul class="admin-list">${items.map((i) => `<li><a href="/c/${e(i.category_id)}/${e(i.id)}">${e(i.title)}</a>
+    <span class="muted">${e(i.category)}</span></li>`).join('')}</ul>` : '<p class="muted">No items you can see carry this tag.</p>'}
+  ${owner ? `<section class="section"><h2>Manage tag</h2>
+    <form method="post" action="/tags/${e(tag.id)}/rename" class="inline-actions"><label>Rename <input name="name" value="${e(tag.name)}" maxlength="40" required></label>
+      <button class="button secondary">Rename</button></form>
+    ${others.length ? `<form method="post" action="/tags/${e(tag.id)}/merge" class="inline-actions" data-confirm="Move every item to the chosen tag and delete this one?">
+      <label>Merge into <select name="into">${others.map((t) => option(t.name, t.id, '')).join('')}</select></label>
+      <button class="button secondary">Merge</button></form>` : ''}
+    <form method="post" action="/tags/${e(tag.id)}/delete" data-confirm="Delete this tag from every item?">
+      <button class="text-button danger">Delete tag</button></form></section>` : ''}`;
 }
