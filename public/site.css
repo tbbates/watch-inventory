@@ -219,3 +219,16 @@ th { color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .
 .search-results li { padding: .6rem 0; border-bottom: 1px solid var(--line); }
 .search-results p { margin: .25rem 0 0; color: var(--muted); }
 .search-results mark { background: var(--accent-soft); color: var(--ink); padding: 0 .1em; }
+.report-cover { margin-bottom: 2rem; }
+.report-item { padding: 1.5rem 0; border-top: 1px solid var(--line); }
+.report-item h2 { margin-bottom: 0; }
+.report-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: .5rem; margin: 1rem 0; }
+.report-photos img, .report-receipt img { width: 100%; height: auto; border: 1px solid var(--line); border-radius: .25rem; }
+.report-receipt { max-width: 28rem; margin: 1rem 0; }
+@media print {
+  .site-header, .sidebar, .skip-link, .no-print { display: none !important; }
+  body, .shell, main.container { display: block; margin: 0; padding: 0; max-width: none; background: #fff; color: #000; }
+  .report-item { break-before: page; border-top: 0; }
+  .report-photos img, .report-receipt, .specs div { break-inside: avoid; }
+  .report a { color: inherit; text-decoration: none; }
+}

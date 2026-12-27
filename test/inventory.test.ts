@@ -292,3 +292,69 @@ test('consent page names the client, escapes it, and posts both choices', async 
   assert.match(html, /name="decision" value="approve"[\s\S]*name="decision" value="deny"/);
   assert.match(html, /can.t delete/i);
 });
+
+const reportFields = [
+  ['f1', 'Serial number', 'text'], ['f2', 'Manufacturer', 'text'], ['f3', 'Dial color', 'text'],
+  ['f4', 'Purchase price', 'money'], ['f5', 'Purchase date', 'date'], ['f6', 'Model', 'text'],
+].map(([id, label, field_type], position) => ({ id, category_id: 'A', label, field_type, options: null, position, required: false })) as any[];
+
+test('reportDetails: insurer fields first in a fixed order, then the rest, value not recorded', async () => {
+  const { reportDetails } = await import('../lib/model.ts');
+  const values = [
+    { field_id: 'f1', value_text: 'SN<1>' }, { field_id: 'f2', value_text: 'Omega' }, { field_id: 'f3', value_text: 'Black' },
+    { field_id: 'f4', value_number: '5200', value_currency: 'USD' }, { field_id: 'f5', value_date: '2024-03-01' },
+  ];
+  const { key, other } = reportDetails(reportFields, values);
+  assert.deepEqual(key.map(([k]) => k), ['Manufacturer', 'Model', 'Serial number', 'Purchase date', 'Purchase price', 'Current value']);
+  assert.equal(key.find(([k]) => k === 'Model')![1], '');
+  assert.equal(key.find(([k]) => k === 'Current value')![1], 'Not recorded');
+  assert.match(key.find(([k]) => k === 'Purchase price')![1], /USD\s5,200\.00/);
+  assert.deepEqual(other, [['Dial color', 'Black']]);
+});
+
+test('purchaseTotals sums purchase prices per currency', async () => {
+  const { purchaseTotals } = await import('../lib/model.ts');
+  const fields = reportFields;
+  const values = [
+    { field_id: 'f4', value_number: '100.50', value_currency: 'USD' }, { field_id: 'f4', value_number: '200', value_currency: null },
+    { field_id: 'f4', value_number: '50', value_currency: 'EUR' }, { field_id: 'f1', value_number: '999' },
+  ];
+  assert.deepEqual(purchaseTotals(fields, values), [['EUR', 50], ['USD', 300.5]]);
+});
+
+test('report page: cover, one section per item, escaped, photos and receipts, print button', async () => {
+  const { reportPage } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'Watches<>', icon_path: null, icon_title: null, hide_name: false, position: 0 };
+  const html = reportPage({
+    title: 'Insurance report', generated: '2026-12-27', email: 'o@example.test',
+    totals: [['USD', 5200]],
+    items: [{
+      item: { id: 'i', category_id: 'A', title: 'Speedy <b>', created_at: '' }, category: cat,
+      details: { key: [['Manufacturer', 'Omega'], ['Current value', 'Not recorded']], other: [['Dial color', 'Black']] },
+      photos: [{ id: 'p1', item_id: 'i', path: 'x', filename: 'a.jpg', is_cover: true, created_at: '' }],
+      documents: [
+        { id: 'd1', category_id: null, item_id: 'i', entry_id: null, path: 'i/x/y', filename: 'receipt.jpg', url: null, label: null, is_cover: false, created_at: '' },
+        { id: 'd2', category_id: null, item_id: 'i', entry_id: null, path: 'i/x/z', filename: 'warranty.pdf', url: null, label: null, is_cover: false, created_at: '' },
+        { id: 'd3', category_id: null, item_id: 'i', entry_id: null, path: null, filename: null, url: 'https://shop.test/r', label: 'Order', is_cover: false, created_at: '' },
+      ],
+    }],
+  }, owner);
+  assert.match(html, /<button type="button" class="button" data-print>Print \/ Save as PDF<\/button>/);
+  assert.match(html, /1 item[\s\S]*USD\s5,200\.00/);
+  assert.match(html, /<section class="report-item"><h2>Speedy &lt;b&gt;<\/h2><p class="muted">Watches&lt;&gt;<\/p>/);
+  assert.match(html, /<img src="\/media\/item\/p1"/);
+  assert.match(html, /<img src="\/files\/d1\?view" alt="receipt.jpg"/);
+  assert.match(html, /warranty\.pdf/);
+  assert.match(html, /href="https:\/\/shop.test\/r"[^>]*>Order</);
+  assert.match(html, /<dt>Current value<\/dt><dd>Not recorded<\/dd>/);
+  assert.match(reportPage({ title: 'T', generated: 'd', email: 'e', totals: [], items: [] }, owner), /No items to report/);
+});
+
+test('report links on collection, category and item pages', async () => {
+  const { categoryGrid, itemList, itemDetail } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'W', icon_path: null, icon_title: null, hide_name: false, position: 0 };
+  const item = { id: 'i', category_id: 'A', title: 'T', created_at: '' };
+  assert.match(categoryGrid(member, [cat]), /href="\/report"/);
+  assert.match(itemList(member, cat, [], [item], [], [], new URLSearchParams(), 1, 1, 24), /href="\/c\/A\/report"/);
+  assert.match(itemDetail(cat, [], item, [], [], [], [], member), /href="\/c\/A\/i\/report"/);
+});
