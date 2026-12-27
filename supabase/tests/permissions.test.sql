@@ -269,6 +269,8 @@ select pg_temp.check_permission(not exists (select from public.categories),
   'owner with an authenticator gets no owner rights at aal1');
 select pg_temp.denied($q$insert into public.categories (name, position) values ('Aal1', 9)$q$,
   'owner at aal1 cannot create categories');
+select pg_temp.check_permission(watch_inventory_private.is_owner() is false, 'is_owner is false, not null, at aal1');
+select pg_temp.denied($q$select public.restore_collection('{"version":2}', false)$q$, 'owner at aal1 cannot restore');
 select set_config('request.jwt.claims', jsonb_build_object('sub', '00000000-0000-0000-0000-000000000001',
   'email', 'owner@example.test', 'role', 'authenticated', 'aal', 'aal2')::text, true);
 select pg_temp.check_permission((select count(*) from public.categories where name in ('Alpha', 'Beta', 'Gamma')) = 3,

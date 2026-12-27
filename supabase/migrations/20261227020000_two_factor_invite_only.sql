@@ -1,9 +1,10 @@
 -- Once the owner has a verified authenticator, owner rights need a two-factor
 -- (aal2) session. Before enrolment nothing changes, so this is safe to deploy.
+-- Never null: callers like restore_collection test "not is_owner()".
 create or replace function watch_inventory_private.is_owner()
 returns boolean language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.members where user_id = (select auth.uid()) and role = 'owner')
-    and ((select auth.jwt() ->> 'aal') = 'aal2' or not exists (
+    and ((select auth.jwt() ->> 'aal') is not distinct from 'aal2' or not exists (
       select 1 from auth.mfa_factors f where f.user_id = (select auth.uid()) and f.status = 'verified'));
 $$;
 
