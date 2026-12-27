@@ -8,6 +8,7 @@ import { assertOrigin, currentMember, database, html, HttpError, noCache, redire
 import { iconGet, photoAction, photoGet, photosRemove, upload } from '../../lib/media.ts';
 import { InputError, uuid } from '../../lib/model.ts';
 import { sharingGet, sharingPost } from '../../lib/sharing.ts';
+import { searchGet } from '../../lib/search.ts';
 import { itemTagPost, tagsGet, tagsPost } from '../../lib/tags.ts';
 import { issuePage } from '../../lib/views.ts';
 
@@ -56,6 +57,7 @@ export async function GET(request: Request) {
     }
     if (section === 'sharing' && !p1) return await sharingGet(db, member, request, url);
     if (section === 'tags' && !p2) return await tagsGet(db, member, p1, url);
+    if (section === 'search' && !p1) return await searchGet(db, member, url);
     if (section === 'export' && !p1) return await exportCollection(db, member);
     if (section === 'restore' && !p1) return restoreGet(member);
     throw new HttpError(404, 'Check the address or go back to the collection.');

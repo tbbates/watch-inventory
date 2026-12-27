@@ -237,3 +237,23 @@ test('tags: chips escape, editors get add/remove, the list filters by tag', asyn
   assert.match(tagPage(owner, tags[0], items, [{ id: 't2', name: 'Other' }], ''), /tags\/t1\/rename[\s\S]*tags\/t1\/merge[\s\S]*tags\/t1\/delete/);
   assert.doesNotMatch(tagPage(member, tags[0], items, [], ''), /rename|merge|delete/);
 });
+
+test('search page: groups by kind, links each hit, keeps only <mark> from snippets', async () => {
+  const { searchPage, page } = await import('../lib/views.ts');
+  const hit = { item_id: 'i', entry_id: null, tag_id: null, category_id: 'A', category_name: 'Watches', title: 'T&T', rank: 1 };
+  const html = searchPage('a"b', [
+    { ...hit, kind: 'item', snippet: '<mark>311.30</mark><img src=x onerror=alert(1)>' },
+    { ...hit, kind: 'journal', entry_id: 'e1', snippet: 'serviced' },
+    { ...hit, kind: 'tag', tag_id: 't1', snippet: '<mark>moon</mark>' },
+  ]);
+  assert.match(html, /value="a&quot;b"/);
+  assert.match(html, /<h2>Items<\/h2>[\s\S]*<h2>Journal<\/h2>[\s\S]*<h2>Tags<\/h2>/);
+  assert.match(html, /href="\/c\/A\/i">T&amp;T<\/a>/);
+  assert.match(html, /href="\/c\/A\/i#entry-e1"/);
+  assert.match(html, /href="\/tags\/t1"/);
+  assert.match(html, /<mark>311.30<\/mark>&lt;img/);
+  assert.doesNotMatch(html, /<img/);
+  assert.match(searchPage('zz', []), /No matches for “zz”|No matches/);
+  assert.match(page('x', '', member), /<form class="site-search" action="\/search" role="search">/);
+  assert.doesNotMatch(page('x', ''), /site-search/);
+});
