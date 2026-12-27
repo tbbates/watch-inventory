@@ -336,7 +336,7 @@ function grantSelects(categories: Category[], grants: Record<string, string>) {
 }
 
 export function sharing(member: Member, people: Person[], invites: Person[], categories: Category[], signup: string, message: string) {
-  return `<div class="page-heading"><h1>Sharing</h1><a class="button secondary" href="/export">Download collection</a></div>${notice(message)}
+  return `<div class="page-heading"><h1>Sharing</h1><div class="inline-actions"><a class="button secondary" href="/export">Download collection</a><a class="button secondary" href="/restore">Restore collection</a></div></div>${notice(message)}
     <section class="section"><h2>Invite someone</h2><form action="/sharing/invite" method="post" class="stack">
       <label>Email<input name="email" type="email" required maxlength="254"></label>
       ${grantSelects(categories, {})}
@@ -400,4 +400,15 @@ export function blogForm(post?: Post, items: { id: string; label: string }[] = [
       ${post.image_path ? `<img class="editor-image" src="/media/blog/${post.id}" alt="Current blog image">
         <form method="post" action="/blog/manage/${post.id}/remove-image"><button class="text-button">Remove image</button></form>` : ''}
       ${photoUpload(`/blog/manage/${post.id}/upload`, false)}</section>` : ''}`;
+}
+
+export function restorePage() {
+  return `<div class="page-heading"><h1>Restore collection</h1></div>
+  <p>Rebuild the collection from a backup ZIP made with <a href="/export">Download collection</a>.
+  Restore only works while the collection has no items, blog posts, attachments or sharing. Categories with no items are replaced.</p>
+  <form class="stack" data-restore><label>Backup ZIP<input type="file" accept=".zip,application/zip" required></label>
+    <button class="button">Check backup</button>
+    <div class="restore-report" role="status" aria-live="polite"></div>
+    <progress hidden></progress></form>
+  <script defer src="/fflate.js"></script>`;
 }

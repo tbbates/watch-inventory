@@ -30,6 +30,10 @@ document.addEventListener('submit', (event) => {
     event.preventDefault();
     void uploadPhotos(form);
   }
+  if (form.dataset.restore !== undefined) {
+    event.preventDefault();
+    void restoreCollection(form);
+  }
 });
 
 document.addEventListener('toggle', (event) => {
@@ -107,6 +111,115 @@ async function uploadPhotos(form) {
   } finally {
     button.disabled = false;
     input.disabled = false;
+    progress.hidden = true;
+  }
+}
+
+async function restoreRequest(stage, body) {
+  const response = await fetch('/restore/' + stage, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const result = await response.json().catch(() => ({ error: 'The restore service is unavailable.' }));
+  if (!response.ok) throw Object.assign(new Error(result.error || 'Restore failed.'), { status: response.status });
+  return result;
+}
+
+const restoreLabels = {
+  categories: 'Categories', fields: 'Fields', items: 'Items', values: 'Field values', photos: 'Item photos',
+  journal: 'Journal entries', attachments: 'Attachments and journal images', blog_posts: 'Blog posts',
+  invites: 'Pending invitations', grants_restored: 'Sharing grants',
+  grants_as_invites: 'Grants turned into invitations (account no longer exists)', grants_skipped: 'Grants skipped (no email)',
+};
+
+function showRestoreCounts(report, counts, fileCount) {
+  const list = document.createElement('dl');
+  for (const [key, label] of Object.entries(restoreLabels)) {
+    const term = document.createElement('dt');
+    const detail = document.createElement('dd');
+    term.textContent = label;
+    detail.textContent = String(counts[key] ?? 0);
+    list.append(term, detail);
+  }
+  const files = document.createElement('p');
+  files.textContent = fileCount + ' stored file(s) will be uploaded.';
+  const removed = document.createElement('p');
+  removed.textContent = counts.removed_categories?.length
+    ? 'These empty categories will be replaced: ' + counts.removed_categories.join(', ') + '.'
+    : 'No existing categories will be replaced.';
+  report.replaceChildren('Dry run: nothing has changed yet.', list, files, removed);
+}
+
+async function restoreCollection(form) {
+  const input = form.querySelector('input[type="file"]');
+  const button = form.querySelector('button');
+  const report = form.querySelector('.restore-report');
+  const progress = form.querySelector('progress');
+  if (button.disabled || !input.files.length) return;
+  button.disabled = true;
+  try {
+    if (!form.restoreState) {
+      report.textContent = 'Reading backup…';
+      const files = fflate.unzipSync(new Uint8Array(await input.files[0].arrayBuffer()));
+      if (!files['inventory.json']) throw new Error('This ZIP has no inventory.json.');
+      const manifest = JSON.parse(fflate.strFromU8(files['inventory.json']));
+      const types = files['storage.json'] ? JSON.parse(fflate.strFromU8(files['storage.json'])) : {};
+      const names = Object.keys(files).filter((name) => name.startsWith('storage/'));
+      const state = { files, manifest, types, names, mode: 'apply' };
+      try {
+        showRestoreCounts(report, await restoreRequest('check', { manifest }), names.length);
+        button.textContent = 'Restore now';
+      } catch (error) {
+        if (error.status !== 409) throw error;
+        report.textContent = error.message + ' If an earlier restore stopped while uploading files, upload the missing files now.';
+        state.mode = 'files';
+        button.textContent = 'Upload missing files';
+      }
+      form.restoreState = state;
+      input.disabled = true;
+      return;
+    }
+
+    const { files, manifest, types, names, mode } = form.restoreState;
+    if (mode === 'apply') {
+      report.textContent = 'Restoring records…';
+      await restoreRequest('apply', { manifest });
+      form.restoreState.mode = 'files';
+    }
+    progress.hidden = false;
+    progress.max = names.length;
+    progress.value = 0;
+    for (let i = 0; i < names.length; i += 50) {
+      const objects = names.slice(i, i + 50).map((name) => {
+        const [, bucket, ...path] = name.split('/');
+        return { bucket, path: path.join('/') };
+      });
+      const { uploads } = await restoreRequest('files', { objects });
+      for (const { name, url } of uploads) {
+        report.textContent = 'Uploading ' + name.split('/').pop() + '…';
+        const body = new FormData();
+        body.set('cacheControl', '0');
+        body.set('', new Blob([files[name]], { type: types[name] || 'application/octet-stream' }));
+        const response = await fetch(url, { method: 'PUT', body, credentials: 'omit', referrerPolicy: 'no-referrer' });
+        if (!response.ok) {
+          throw new Error('A file could not be uploaded. Choose the same backup again to upload the rest.');
+        }
+      }
+      progress.value = Math.min(i + 50, names.length);
+    }
+    const link = document.createElement('a');
+    link.href = '/';
+    link.textContent = 'Open the collection';
+    report.replaceChildren('Restore complete. ', link);
+    button.hidden = true;
+  } catch (error) {
+    report.textContent = error.message;
+    if (form.restoreState?.mode === 'files') {
+      input.disabled = false;
+      form.restoreState = null;
+      button.textContent = 'Check backup';
+    }
+  } finally {
+    button.disabled = false;
     progress.hidden = true;
   }
 }
