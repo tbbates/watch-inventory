@@ -34,6 +34,16 @@ document.addEventListener('submit', (event) => {
     event.preventDefault();
     void uploadPhotos(form);
   }
+});
+
+// The camera input uploads as soon as a photo is taken.
+document.addEventListener('change', (event) => {
+  const input = event.target;
+  if (input instanceof HTMLInputElement && input.name === 'camera' && input.files.length) void uploadPhotos(input.form);
+});
+
+document.addEventListener('click', (event) => {
+  if (event.target instanceof Element && event.target.closest('[data-thumbnails]')) void makeMissingThumbnails(event.target.closest('button'));
   if (form.dataset.restore !== undefined) {
     event.preventDefault();
     void restoreCollection(form);
@@ -80,15 +90,54 @@ async function uploadRequest(url, fields) {
   return result;
 }
 
+// Up to 640 px on the long edge, WebP where the browser can encode it, else JPEG.
+// Null when the image cannot be decoded; the original still uploads.
+async function makeThumb(file) {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 640 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const encode = (type) => new Promise((resolve) => canvas.toBlob(resolve, type, 0.8));
+    const webp = await encode('image/webp');
+    return webp?.type === 'image/webp' ? webp : await encode('image/jpeg');
+  } catch {
+    return null;
+  }
+}
+
+async function putFile(endpoint, blob) {
+  const { url, path } = await uploadRequest(endpoint, { stage: 'prepare', mime: blob.type, size: String(blob.size) });
+  const body = new FormData();
+  body.set('cacheControl', '0');
+  body.set('', blob);
+  const response = await fetch(url, { method: 'PUT', body, credentials: 'omit', referrerPolicy: 'no-referrer' });
+  if (!response.ok) throw new Error('The file could not be uploaded.');
+  return path;
+}
+
+async function thumbPath(endpoint, file) {
+  const thumb = await makeThumb(file);
+  if (!thumb) return '';
+  try {
+    return await putFile(endpoint, thumb);
+  } catch {
+    return '';
+  }
+}
+
 async function uploadPhotos(form) {
-  const input = form.querySelector('input[type="file"]');
+  const inputs = Array.from(form.querySelectorAll('input[type="file"]'));
   const button = form.querySelector('button');
   const progress = form.querySelector('progress');
   const status = form.querySelector('.upload-status');
-  const files = Array.from(input.files);
+  const files = inputs.flatMap((input) => Array.from(input.files));
   if (!files.length || button.disabled) return;
   button.disabled = true;
-  input.disabled = true;
+  for (const input of inputs) input.disabled = true;
   progress.hidden = false;
   progress.max = files.length;
   progress.value = 0;
@@ -97,24 +146,19 @@ async function uploadPhotos(form) {
   try {
     for (const file of files) {
       status.textContent = 'Uploading ' + file.name + '…';
-      const { url, path } = await uploadRequest(form.dataset.upload, {
-        stage: 'prepare', mime: file.type, size: String(file.size),
-      });
-      const body = new FormData();
-      body.set('cacheControl', '0');
-      body.set('', file);
-      const response = await fetch(url, { method: 'PUT', body, credentials: 'omit', referrerPolicy: 'no-referrer' });
-      if (!response.ok) throw new Error('The file could not be uploaded.');
-      await uploadRequest(form.dataset.upload, { stage: 'complete', path, filename: file.name });
+      const path = await putFile(form.dataset.upload, file);
+      const fields = { stage: 'complete', path, filename: file.name };
+      if (form.dataset.thumbs !== undefined) fields.thumb_path = await thumbPath(form.dataset.upload, file);
+      await uploadRequest(form.dataset.upload, fields);
       progress.value = ++completed;
     }
     window.location.reload();
   } catch (error) {
     status.textContent = (completed ? completed + ' file(s) saved. Reload to see them. ' : '') + error.message;
-    input.value = '';
+    for (const input of inputs) input.value = '';
   } finally {
     button.disabled = false;
-    input.disabled = false;
+    for (const input of inputs) input.disabled = false;
     progress.hidden = true;
   }
 }
@@ -225,5 +269,35 @@ async function restoreCollection(form) {
   } finally {
     button.disabled = false;
     progress.hidden = true;
+  }
+}
+
+// Owner tool: build thumbnails for photos uploaded before thumbnails existed.
+async function makeMissingThumbnails(button) {
+  const status = document.getElementById('thumbnail-status');
+  button.disabled = true;
+  let made = 0;
+  let skipped = 0;
+  try {
+    const response = await fetch('/thumbnails');
+    if (!response.ok) throw new Error('The photo list could not be loaded.');
+    const pending = await response.json();
+    for (const photo of pending) {
+      status.textContent = 'Making thumbnails: ' + made + ' of ' + pending.length + ' done…';
+      const original = await fetch('/media/item/' + photo.id);
+      const thumb = original.ok ? await thumbPath(photo.upload, await original.blob()) : '';
+      if (!thumb) {
+        skipped++;
+        continue;
+      }
+      await uploadRequest(photo.upload, { stage: 'complete', path: photo.path, filename: photo.filename, thumb_path: thumb });
+      made++;
+    }
+    status.textContent = made + ' thumbnail(s) made.' + (skipped ? ' ' + skipped + ' photo(s) could not be read.' : '')
+      + (pending.length === 500 ? ' Press again for more.' : '');
+  } catch (error) {
+    status.textContent = made + ' thumbnail(s) made. ' + error.message;
+  } finally {
+    button.disabled = false;
   }
 }

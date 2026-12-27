@@ -20,6 +20,7 @@ export function page(title: string, content: string, member?: Member | null, set
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true}'>
 <title>${e(title)} | Zeit Safe</title><link rel="icon" type="image/png" href="/favicon.png">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#efece3">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="/site.css"><script defer src="/htmx.js"></script><script defer src="/site.js"></script>
@@ -182,6 +183,7 @@ export function categoryEditor(category?: Category, fields: CategoryField[] = []
 // ---- Items ----
 
 const photoUrl = (photo: ItemPhoto) => `/media/item/${photo.id}`;
+const thumbUrl = (photo: ItemPhoto) => `/media/item/${photo.id}${photo.thumb_path ? '?thumb' : ''}`;
 
 function collectionLink(categoryId: string, params: URLSearchParams, updates: Record<string, string>, label: string, active = false) {
   const updated = new URLSearchParams(params);
@@ -219,7 +221,7 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
       : `<div class="gallery">${items.map((item) => {
         const cover = covers.get(item.id);
         return `<a href="/c/${category.id}/${item.id}" class="watch-card"><div class="watch-frame">${cover
-          ? `<img src="${photoUrl(cover)}" alt="${e(item.title)}" loading="lazy">` : '<span class="photo-placeholder">No photo</span>'}</div>
+          ? `<img src="${thumbUrl(cover)}" alt="${e(item.title)}" loading="lazy">` : '<span class="photo-placeholder">No photo</span>'}</div>
           <div class="watch-caption"><h2>${e(item.title)}</h2>${statusBadge(item)}${tagLabels(tags.get(item.id))}</div></a>`;
       }).join('')}</div>`;
   const pages = Math.ceil(total / pageSize);
@@ -291,8 +293,9 @@ export function itemForm(category: Category, fields: CategoryField[], current?: 
 }
 
 function photoUpload(endpoint: string, multiple: boolean) {
-  return `<form class="upload-form" data-upload="${endpoint}"><label>${multiple ? 'Add photos' : 'Upload a blog image'}
+  return `<form class="upload-form" data-upload="${endpoint}"${multiple ? ' data-thumbs' : ''}><label>${multiple ? 'Add photos' : 'Upload a blog image'}
     <input type="file" name="photos" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" ${multiple ? 'multiple' : ''} required></label>
+    ${multiple ? '<label class="button secondary">Take a photo<input type="file" name="camera" accept="image/*" capture="environment" class="visually-hidden"></label>' : ''}
     <button class="button secondary">Upload</button><progress hidden></progress><p class="upload-status" role="status"></p>
     <noscript>Enable JavaScript to upload photos.</noscript></form>`;
 }
@@ -498,7 +501,7 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
   return `<p><a href="/c/${category.id}">Back to ${e(category.name)}</a></p>${notice(message)}
   <div class="detail-layout">
     <div><section class="photos-section"><div class="detail-photos">${photos.length ? photos.map((photo) => `<figure>
-      <a href="${photoUrl(photo)}" target="_blank" rel="noopener"><img src="${photoUrl(photo)}" alt="${e(photo.filename)}"></a>
+      <a href="${photoUrl(photo)}" target="_blank" rel="noopener"><img src="${thumbUrl(photo)}" alt="${e(photo.filename)}" loading="lazy"></a>
       ${editable ? photoActions(category.id, item, photo) : ''}</figure>`).join('') : '<div class="watch-frame"><span class="photo-placeholder">No photo</span></div>'}</div>
       ${editable && photos.length ? `<form id="bulk-remove" class="bulk-remove" method="post" action="/c/${category.id}/${item.id}/photos/remove" data-confirm="Remove the selected photos?">
         <button class="button secondary">Remove selected</button></form>` : ''}</section>
@@ -530,7 +533,8 @@ function grantSelects(categories: Category[], grants: Record<string, string>) {
 }
 
 export function sharing(member: Member, people: Person[], invites: Person[], categories: Category[], signup: string, message: string) {
-  return `<div class="page-heading"><h1>Sharing</h1><div class="inline-actions"><a class="button secondary" href="/export">Download collection</a><a class="button secondary" href="/restore">Restore collection</a></div></div>${notice(message)}
+  return `<div class="page-heading"><h1>Sharing</h1><div class="inline-actions"><a class="button secondary" href="/export">Download collection</a><a class="button secondary" href="/restore">Restore collection</a>
+  <button type="button" class="button secondary" data-thumbnails>Make thumbnails</button></div></div><p class="upload-status muted" id="thumbnail-status" role="status"></p>${notice(message)}
     <section class="section"><h2>Invite someone</h2><form action="/sharing/invite" method="post" class="stack">
       <label>Email<input name="email" type="email" required maxlength="254"></label>
       ${grantSelects(categories, {})}

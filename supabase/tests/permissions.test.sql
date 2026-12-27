@@ -220,6 +220,17 @@ select pg_temp.check_permission(exists (select from public.item_photos
 select pg_temp.denied($q$insert into public.item_photos (item_id, path, filename)
   values ('10000000-0000-0000-0000-0000000000b2', '10000000-0000-0000-0000-0000000000b2/y.jpg', 'y.jpg')$q$,
   'viewer cannot record photos');
+update public.item_photos set thumb_path = '10000000-0000-0000-0000-0000000000a1/x-thumb.webp'
+  where path = '10000000-0000-0000-0000-0000000000a1/x.jpg';
+select pg_temp.check_permission(exists (select from public.item_photos
+  where thumb_path = '10000000-0000-0000-0000-0000000000a1/x-thumb.webp'), 'editor can add a thumbnail');
+insert into storage.objects (bucket_id, name) values ('watch-photos', '10000000-0000-0000-0000-0000000000a1/x-thumb.webp');
+delete from storage.objects where name = '10000000-0000-0000-0000-0000000000a1/x-thumb.webp';
+select pg_temp.check_permission(not exists (select from storage.objects
+  where name = '10000000-0000-0000-0000-0000000000a1/x-thumb.webp'), 'editor can delete a thumbnail file');
+update public.item_photos set thumb_path = 'x.webp' where item_id = '10000000-0000-0000-0000-0000000000b2';
+select pg_temp.check_permission(not exists (select from public.item_photos where thumb_path = 'x.webp'),
+  'viewer cannot add a thumbnail');
 
 -- Journal edits stay inside categories the member edits.
 update public.journal_entries set body = 'Gamma edit' where id = '30000000-0000-0000-0000-0000000000c3';

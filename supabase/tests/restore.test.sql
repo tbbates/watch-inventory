@@ -86,9 +86,10 @@ insert into public.item_valuations (id, item_id, amount, currency, as_of, source
 insert into public.tags (id, name, created_by) values
   ('60000000-0000-0000-0000-000000000001', 'Serviced', '00000000-0000-0000-0000-000000000002');
 insert into public.item_tags (item_id, tag_id) values ('10000000-0000-0000-0000-0000000000a1', '60000000-0000-0000-0000-000000000001');
-insert into public.item_photos (id, item_id, path, filename, is_cover) values
+insert into public.item_photos (id, item_id, path, filename, is_cover, thumb_path) values
   ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1',
-   '10000000-0000-0000-0000-0000000000a1/bbbbbbbb-0000-0000-0000-000000000001.jpg', 'one.jpg', true);
+   '10000000-0000-0000-0000-0000000000a1/bbbbbbbb-0000-0000-0000-000000000001.jpg', 'one.jpg', true,
+   '10000000-0000-0000-0000-0000000000a1/bbbbbbbb-0000-0000-0000-000000000002.webp');
 insert into public.journal_entries (id, item_id, author_id, author_email, body, created_at) values
   ('30000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1',
    '00000000-0000-0000-0000-000000000002', 'member@example.test', 'Member entry', '2026-02-03T04:05:06Z');

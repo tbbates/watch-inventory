@@ -5,7 +5,7 @@ import { blogGet, blogSave } from '../../lib/blog.ts';
 import { categoriesGet, categoriesPost } from '../../lib/categories.ts';
 import { categoryExport, categoryList, chooser, itemGet, itemPost } from '../../lib/collection.ts';
 import { assertOrigin, currentMember, database, html, HttpError, noCache, redirect, requireMember } from '../../lib/http.ts';
-import { iconGet, photoAction, photoGet, photosRemove, upload } from '../../lib/media.ts';
+import { iconGet, photoAction, photoGet, photosRemove, thumbnailsGet, upload } from '../../lib/media.ts';
 import { InputError, safeNext, uuid } from '../../lib/model.ts';
 import { sharingGet, sharingPost } from '../../lib/sharing.ts';
 import { consentGet, consentPost } from '../../lib/oauth.ts';
@@ -50,7 +50,7 @@ export async function GET(request: Request) {
       return redirect(next && next !== '/' ? `/mfa?${new URLSearchParams({ next })}` : '/mfa');
     }
     if (section === 'blog') return await blogGet(db, member, parts);
-    if (section === 'media' && p2 && uuid(p2)) return await photoGet(db, member, p1, p2);
+    if (section === 'media' && p2 && uuid(p2)) return await photoGet(db, member, p1, p2, url.searchParams.has('thumb'));
     if (section === 'icon' && uuid(p1)) return await iconGet(db, member, p1);
 
     if (section === 'oauth' && p1 === 'consent' && !p2) return await consentGet(db, member, url);
@@ -72,6 +72,7 @@ export async function GET(request: Request) {
     if (section === 'tags' && !p2) return await tagsGet(db, member, p1, url);
     if (section === 'search' && !p1) return await searchGet(db, member, url);
     if (section === 'rotation' && !p1) return await rotationGet(db, member, url);
+    if (section === 'thumbnails' && !p1) return await thumbnailsGet(db, member);
     if (section === 'report' && !p1) return await reportGet(db, member);
     if (section === 'export' && !p1) return await exportCollection(db, member);
     if (section === 'restore' && !p1) return restoreGet(member);

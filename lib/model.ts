@@ -272,7 +272,11 @@ export type ItemValue = {
   value_text?: string | null; value_number?: string | null; value_date?: string | null;
   value_bool?: boolean | null; value_currency?: string | null;
 };
-export type ItemPhoto = { id: string; item_id: string; path: string; filename: string; is_cover: boolean; created_at: string };
+export type ItemPhoto = { id: string; item_id: string; path: string; filename: string; is_cover: boolean; created_at: string; thumb_path?: string | null };
+
+// Storage paths for a photo: the original and, when present, its thumbnail.
+export const photoPaths = (photos: Pick<ItemPhoto, 'path' | 'thumb_path'>[]) =>
+  photos.flatMap((p) => (p.thumb_path ? [p.path, p.thumb_path] : [p.path]));
 export type Entry = { id: string; author_email: string; body: string; created_at: string };
 export type Attachment = {
   id: string; category_id: string | null; item_id: string | null; entry_id: string | null;

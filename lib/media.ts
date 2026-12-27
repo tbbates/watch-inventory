@@ -2,7 +2,7 @@ import { ownerPost, publicPost } from './blog.ts';
 import { requireEditor } from './collection.ts';
 import { ensure, HttpError, noCache, redirect, requireOwner } from './http.ts';
 import type { Database } from './http.ts';
-import { InputError, uuid, value } from './model.ts';
+import { InputError, photoPaths, uuid, value } from './model.ts';
 import type { ItemPhoto, Member } from './model.ts';
 
 type UploadKind = 'item' | 'blog' | 'category-icon';
@@ -52,10 +52,21 @@ export async function upload(db: Database, member: Member, kind: UploadKind, id:
   if (!file) throw new HttpError(404, 'The image upload could not be found.');
 
   if (kind === 'item') {
-    const existing = ensure(await db.from('item_photos').select('id').eq('path', path).maybeSingle());
+    // Optional small copy made in the browser; same item folder, checked like the original.
+    let thumb_path: string | null = value(form, 'thumb_path') || null;
+    if (thumb_path) {
+      if (!allowedPath.test(thumb_path) || !thumb_path.startsWith(`${id}/`) || thumb_path === path) {
+        throw new InputError('This thumbnail does not belong to the selected record.');
+      }
+      if (!ensure(await bucket.info(thumb_path))) thumb_path = null;
+    }
+    const existing = ensure(await db.from('item_photos').select('id, thumb_path').eq('path', path).maybeSingle()) as
+      { id: string; thumb_path: string | null } | null;
     if (!existing) {
-      const result = await db.from('item_photos').insert({ item_id: id, path, filename });
+      const result = await db.from('item_photos').insert({ item_id: id, path, filename, thumb_path });
       if (result.error?.code !== '23505') ensure(result);
+    } else if (thumb_path && !existing.thumb_path) {
+      ensure(await db.from('item_photos').update({ thumb_path }).eq('id', existing.id).is('thumb_path', null));
     }
   } else if (kind === 'category-icon') {
     if (priorIcon !== path) {
@@ -84,7 +95,7 @@ export async function photoAction(db: Database, member: Member, categoryId: stri
   if (action === 'cover') {
     ensure(await db.rpc('set_item_cover', { photo_id: photo.id }));
   } else if (action === 'remove') {
-    ensure(await db.storage.from('watch-photos').remove([photo.path]));
+    ensure(await db.storage.from('watch-photos').remove(photoPaths([photo])));
     ensure(await db.from('item_photos').delete().eq('id', photo.id).eq('item_id', itemId));
   } else {
     throw new HttpError(404, 'That action is unavailable.');
@@ -96,27 +107,33 @@ export async function photosRemove(db: Database, member: Member, categoryId: str
   requireEditor(member, categoryId);
   const ids = [...new Set(form.getAll('photo').filter((v): v is string => typeof v === 'string' && uuid(v)))];
   if (ids.length) {
-    const photos = (ensure(await db.from('item_photos').select('id,path').eq('item_id', itemId).in('id', ids)) ?? []) as { id: string; path: string }[];
+    const photos = (ensure(await db.from('item_photos').select('id,path,thumb_path').eq('item_id', itemId).in('id', ids)) ?? []) as
+      { id: string; path: string; thumb_path: string | null }[];
     if (photos.length) {
-      ensure(await db.storage.from('watch-photos').remove(photos.map((p) => p.path)));
+      ensure(await db.storage.from('watch-photos').remove(photoPaths(photos)));
       ensure(await db.from('item_photos').delete().eq('item_id', itemId).in('id', photos.map((p) => p.id)));
     }
   }
   return redirect(`/c/${categoryId}/${itemId}`);
 }
 
-function imageResponse(image: Blob) {
+// Item photo files never change under their id, so the browser may keep them a day.
+const keepADay = { ...noCache, 'Cache-Control': 'private, max-age=86400' };
+
+function imageResponse(image: Blob, headers = noCache) {
   const type = image.type?.split(';')[0] || '';
   if (!Object.hasOwn(types, type)) return new Response(null, { status: 404, headers: noCache });
   return new Response(image.stream(), {
-    headers: { ...noCache, 'Content-Type': type, 'Content-Security-Policy': "default-src 'none'; sandbox" },
+    headers: { ...headers, 'Content-Type': type, 'Content-Security-Policy': "default-src 'none'; sandbox" },
   });
 }
 
-export async function photoGet(db: Database, member: Member | null, kind: string, id: string) {
+export async function photoGet(db: Database, member: Member | null, kind: string, id: string, thumb = false) {
   let path = null;
   if (kind === 'item' && member) {
-    path = (ensure(await db.from('item_photos').select('path').eq('id', id).maybeSingle()) as { path: string } | null)?.path ?? null;
+    const photo = ensure(await db.from('item_photos').select('path, thumb_path').eq('id', id).maybeSingle()) as
+      { path: string; thumb_path: string | null } | null;
+    path = (thumb && photo?.thumb_path) || photo?.path || null;
   } else if (kind === 'blog') {
     path = member?.role === 'owner'
       ? ensure(await db.from('blog_posts').select('image_path').eq('id', id).maybeSingle())?.image_path
@@ -125,7 +142,7 @@ export async function photoGet(db: Database, member: Member | null, kind: string
   if (!path) return new Response(null, { status: 404, headers: noCache });
   const { data: image, error } = await db.storage.from(kind === 'item' ? 'watch-photos' : 'blog-photos').download(path);
   if (error || !image) return new Response(null, { status: 404, headers: noCache });
-  return imageResponse(image);
+  return imageResponse(image, kind === 'item' ? keepADay : noCache);
 }
 
 export async function iconGet(db: Database, member: Member | null, categoryId: string) {
@@ -135,4 +152,15 @@ export async function iconGet(db: Database, member: Member | null, categoryId: s
   const { data: image, error } = await db.storage.from('category-icons').download(path);
   if (error || !image) return new Response(null, { status: 404, headers: noCache });
   return imageResponse(image);
+}
+
+// GET /thumbnails: owner-only list of photos still without a thumbnail, for the
+// browser to make and upload. Press again for the next batch.
+export async function thumbnailsGet(db: Database, member: Member) {
+  requireOwner(member);
+  const rows = (ensure(await db.from('item_photos').select('id, item_id, path, filename, items!inner(category_id)')
+    .is('thumb_path', null).order('created_at').limit(500)) ?? []) as unknown as
+    { id: string; item_id: string; path: string; filename: string; items: { category_id: string } }[];
+  return Response.json(rows.map((r) => ({ id: r.id, path: r.path, filename: r.filename,
+    upload: `/c/${r.items.category_id}/${r.item_id}/upload` })), { headers: noCache });
 }

@@ -1,7 +1,7 @@
 import { categoryAttachments, itemAttachments, removeAttachmentFiles } from './attachments.ts';
 import { ensure, html, HttpError, noCache, redirect } from './http.ts';
 import type { Database } from './http.ts';
-import { attachmentDisposition, canEdit, canView, displayFieldValue, dueSoon, heldStatuses, InputError, showStatuses, statusFromForm, itemFromForm, tableColumns, uuid, value } from './model.ts';
+import { attachmentDisposition, canEdit, canView, displayFieldValue, dueSoon, heldStatuses, InputError, photoPaths, showStatuses, statusFromForm, itemFromForm, tableColumns, uuid, value } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member } from './model.ts';
 import { categoryTags, tagsForItems, visibleTags } from './tags.ts';
 import { collectionTotals, itemValuations } from './valuations.ts';
@@ -226,8 +226,8 @@ export async function itemPost(db: Database, member: Member, categoryId: string,
       return redirect(`${base}#journal`);
     }
     case 'delete': {
-      const photos = ensure(await db.from('item_photos').select('path').eq('item_id', id)) ?? [];
-      if (photos.length) ensure(await db.storage.from('watch-photos').remove(photos.map((photo) => photo.path)));
+      const photos = ensure(await db.from('item_photos').select('path, thumb_path').eq('item_id', id)) ?? [];
+      if (photos.length) ensure(await db.storage.from('watch-photos').remove(photoPaths(photos)));
       await removeAttachmentFiles(db, ensure(await db.from('attachments').select('path').eq('item_id', id)) ?? []);
       ensure(await db.from('items').delete().eq('id', id));
       return redirect(`/c/${categoryId}`);
