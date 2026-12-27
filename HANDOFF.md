@@ -2,7 +2,7 @@
 
 ## Current state
 
-Zeit Safe is live at `https://zeitsafe.com`, served by Vercel over HTTPS. `main` is deployed; the production workflow applies Supabase migrations and deploys on every push to `main`. The repository `tbbates/watch-inventory` is public.
+Zeit Safe is live at `https://zeitsafe.com`, served by Vercel over HTTPS. `main` is deployed; the production workflow applies Supabase migrations and deploys on every push to `main`. This repository is public, so keep account identifiers, project refs and DNS details out of it.
 
 It is a private multi-category collection with a public blog. The owner defines categories (seeded: Watches, Rings, Bracelets, Necklaces, Earrings) each with an uploaded icon and owner-defined fields; items belong to a category and carry per-field values. Each item has its own journal. Sharing is per category per person (editor, viewer, or none); the owner has full access to all categories. Public blog posts can enable utterances discussions. Stack: Next.js 16, TypeScript, HTMX, Supabase (Auth/Postgres/Storage), Vercel.
 
@@ -12,12 +12,12 @@ Spec: `docs/superpowers/specs/2026-12-07-jewelry-categories-design.md`. Plan: `d
 
 - First release, then utterances/branding (Zeit Safe + favicon), then the multi-category rebuild, then human-readable field labels — all merged to `main` and deployed successfully.
 - UI refresh + collection tweaks: adopted the **Vault** theme in `public/site.css` (light/dark following `prefers-color-scheme`, Cormorant Garamond + Inter loaded from Google Fonts in `lib/views.ts`, every color tokenized); collection grid now hides the "No icon" placeholder and drops link underlines; category icon **Remove** and item-photo removal are hover-× overlays, plus **multi-select bulk** photo removal (new `photos/remove` route + `photosRemove`); category **icon-only** display via the new `categories.hide_name` column and a "show only the icon" toggle in the editor. Deployed; UI verified on prod.
-- Supabase `ekfycutveoetrawqdjob` migration history: `20261206000000`, `20261208000000` (multi-category), `20261209000000` (field labels), `20261210000000` (category `hide_name` column), `20261211000000` (`hide_name` update grant). `watches`/`watch_photos` dropped; `categories`, `category_fields`, `items`, `item_values`, `item_photos`, `member_categories`, `invite_categories` in place with per-category RLS. Five seeded categories, 47 fields, all with friendly labels (no snake_case).
-- Owner Auth user `tbbates@gmail.com` (`5c1d4ed3-4365-46cd-857a-ad08d54c2988`), `public.members.role = 'owner'`.
-- Auth config: Email provider + confirmation on; Site URL `https://zeitsafe.com`; redirect URLs `.../auth/confirm` and `.../auth/confirm?recovery=1`; signup/recovery templates set; custom SMTP via Proton (`smtp.protonmail.ch`), a live password-reset email was received.
-- Vercel project `watch-inventory` (team `bates`): Node 24.x, install `npm ci`, Next.js, Git integration off, Vercel Auth off. Production env: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `APP_ORIGIN=https://zeitsafe.com`, `UTTERANCES_REPO=tbbates/watch-inventory`.
-- Domain `zeitsafe.com` (apex) on Vercel; DNS at Namecheap, apex A records `216.150.1.1` and `216.150.16.1`. `www` not configured.
-- GitHub `production` environment: variable `SUPABASE_PROJECT_REF=ekfycutveoetrawqdjob`; secrets `VERCEL_ORG_ID=team_jn0BRDrtyglrFMrK6e6G0S1A`, `VERCEL_PROJECT_ID=prj_NkyZNzhoKneZ0xRLFCncRQMWPrmB`, `VERCEL_TOKEN`, `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`. The local `gh` login (`bradbates`) has write, not admin.
+- Production Supabase migration history: `20261206000000`, `20261208000000` (multi-category), `20261209000000` (field labels), `20261210000000` (category `hide_name` column), `20261211000000` (`hide_name` update grant). `watches`/`watch_photos` dropped; `categories`, `category_fields`, `items`, `item_values`, `item_photos`, `member_categories`, `invite_categories` in place with per-category RLS. Five seeded categories, 47 fields, all with friendly labels (no snake_case).
+- Owner account exists in Supabase Auth with `public.members.role = 'owner'`.
+- Auth config: Email provider + confirmation on; Site URL `https://zeitsafe.com`; redirect URLs `.../auth/confirm` and `.../auth/confirm?recovery=1`; signup/recovery templates set; custom SMTP configured, a live password-reset email was received.
+- Vercel project: Node 24.x, install `npm ci`, Next.js, Git integration off, Vercel Auth off. Production env: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `APP_ORIGIN=https://zeitsafe.com`, `UTTERANCES_REPO` (this repo).
+- Domain `zeitsafe.com` (apex) on Vercel. `www` not configured.
+- GitHub `production` environment holds the variables and secrets listed in `README.md` (Production release). The local `gh` login has write, not admin.
 
 ## Recently committed (not yet verified on prod)
 
@@ -31,7 +31,7 @@ Spec: `docs/superpowers/specs/2026-12-07-jewelry-categories-design.md`. Plan: `d
 
 ## Outstanding
 
-1. Install the **utterances GitHub App** on `tbbates/watch-inventory` with Issues enabled, so blog discussions can post. `UTTERANCES_REPO` is already set in Vercel.
+1. Install the **utterances GitHub App** on this repository with Issues enabled, so blog discussions can post. `UTTERANCES_REPO` is already set in Vercel.
 2. End-to-end click-through on prod as owner and as an invited member: category + field management, item create/edit per field type, item photos, item journal, per-category sharing, blog publish + discussion. Not yet exercised against prod.
 3. Click through the new attachments, journal images/cover, journal entry edit, column picker, Excel export, and sidebar collapse on prod as owner, editor, and viewer. Confirm migrations `20261224000000`, `20261224010000`, and `20261225000000` applied.
 4. Add `attachments` to `supabase/tests/permissions.test.sql`; include attachment rows (and maybe files) in the collection export.

@@ -17,8 +17,6 @@ jobs:
       SUPABASE_URL: https://watch-inventory-ci.example.invalid
       SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_fixture_00000000000000
       APP_ORIGIN: http://localhost:3000
-      DISCORD_SERVER_ID: '111111111111111111'
-      DISCORD_DEFAULT_CHANNEL_ID: '222222222222222222'
     steps:
       - uses: actions/checkout@v6
         with:
