@@ -27,7 +27,8 @@ export function page(title: string, content: string, member?: Member | null) {
 <body><a href="#main" class="skip-link">Skip to content</a><header class="site-header">
 <button type="button" class="sidebar-toggle" aria-label="Toggle sidebar" aria-controls="sidebar" aria-expanded="true">
 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-<a class="wordmark" href="/">Zeit Safe</a></header>
+<a class="wordmark" href="/">Zeit Safe</a>
+${member ? '<form class="site-search" action="/search" role="search"><input type="search" name="q" aria-label="Search the collection" placeholder="Search" maxlength="200"></form>' : ''}</header>
 <div class="shell"><aside id="sidebar" class="sidebar"><nav aria-label="Main navigation">
 ${member ? '<a href="/">Collection</a><a href="/tags">Tags</a>' : ''}<a href="/blog">Blog</a>
 ${member?.role === 'owner' ? '<a href="/categories">Categories</a><a href="/sharing">Sharing</a>' : ''}
@@ -299,7 +300,7 @@ export function itemJournal(categoryId: string, item: Item, entries: Entry[], at
       data-hx-post="/c/${categoryId}/${item.id}/journal" data-hx-target="#journal" data-hx-swap="outerHTML">
       <label>New entry<textarea name="body" required maxlength="12000" rows="4"></textarea></label>
       <button class="button">Add entry</button></form>` : ''}
-    ${entries.length ? `<ol class="journal-list">${entries.map((entry) => `<li><time datetime="${e(entry.created_at)}">${dateLabel(entry.created_at)}</time>
+    ${entries.length ? `<ol class="journal-list">${entries.map((entry) => `<li id="entry-${e(entry.id)}"><time datetime="${e(entry.created_at)}">${dateLabel(entry.created_at)}</time>
       <span>${e(entry.author_email)}</span><div class="markdown">${markdown(entry.body)}</div>
       ${entryAttachments(base, attachments.filter((a) => a.entry_id === entry.id), editable)}
       ${editable ? `<details class="attach"><summary>Edit entry</summary><form method="post" action="/c/${categoryId}/${item.id}/journal/${entry.id}" class="stack">
@@ -501,4 +502,25 @@ export function tagPage(member: Member, tag: Tag, items: { id: string; title: st
       <button class="button secondary">Merge</button></form>` : ''}
     <form method="post" action="/tags/${e(tag.id)}/delete" data-confirm="Delete this tag from every item?">
       <button class="text-button danger">Delete tag</button></form></section>` : ''}`;
+}
+
+export type SearchHit = { kind: 'item' | 'journal' | 'tag'; item_id: string; entry_id: string | null; tag_id: string | null;
+  category_id: string; category_name: string; title: string; snippet: string; rank: number };
+
+// Snippets arrive escaped from search_collection; anything but <mark> is escaped again.
+const safeSnippet = (snippet: string) => snippet.replace(/<(?!\/?mark>)/g, '&lt;');
+
+export function searchPage(q: string, hits: SearchHit[]) {
+  const groups = [['item', 'Items'], ['journal', 'Journal'], ['tag', 'Tags']] as const;
+  const link = (h: SearchHit) => h.kind === 'tag' ? `/tags/${h.tag_id}` : `/c/${h.category_id}/${h.item_id}${h.kind === 'journal' ? `#entry-${h.entry_id}` : ''}`;
+  const results = groups.map(([kind, label]) => {
+    const rows = hits.filter((h) => h.kind === kind);
+    return rows.length ? `<section class="section"><h2>${label}</h2><ul class="search-results">${rows.map((h) => `<li>
+      <a href="${e(link(h))}">${e(h.title)}</a> <span class="muted">${e(h.category_name)}</span>
+      <p>${safeSnippet(h.snippet)}</p></li>`).join('')}</ul></section>` : '';
+  }).join('');
+  return `<div class="page-heading"><h1>Search</h1></div>
+  <form action="/search" role="search" class="inline-actions"><label>Search <input type="search" name="q" value="${e(q)}" maxlength="200" autofocus></label>
+    <button class="button secondary">Search</button></form>
+  ${q.length >= 2 ? results || `<p class="muted">No matches for “${e(q)}”.</p>` : '<p class="muted">Type at least two characters.</p>'}`;
 }
