@@ -72,6 +72,9 @@ button:disabled { cursor: default; opacity: .65; }
 .sidebar a, .sidebar button { display: block; width: 100%; padding: .625rem; color: var(--ink); background: none; border: 0; border-radius: .5rem; text-align: left; text-decoration: none; }
 .sidebar a:hover, .sidebar button:hover { background: var(--accent-soft); }
 .sidebar a[aria-current] { background: var(--white); color: var(--accent); font-weight: 600; }
+.sidebar .settings summary { padding: .625rem; border-radius: .5rem; cursor: pointer; }
+.sidebar .settings summary:hover { background: var(--accent-soft); }
+.sidebar .settings > :not(summary) { padding-left: 1.5rem; }
 .container { flex: 999 1 35rem; min-width: 0; max-width: 80rem; padding: clamp(1.5rem, 4vw, 2rem) clamp(1rem, 3vw, 2rem) 5rem; }
 h1, h2 { font-family: var(--display); font-weight: 600; line-height: 1.08; }
 h1 { font-size: clamp(2.2rem, 4vw, 2.75rem); letter-spacing: -.015em; margin: 0 0 1.25rem; overflow-wrap: anywhere; }

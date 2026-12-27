@@ -69,7 +69,7 @@ export async function tagsGet(db: Database, member: Member, id: string | undefin
   if (!id) {
     const rows = (ensure(await db.from('tags').select('id, name, item_tags(count)').order('name')) ?? []) as
       unknown as (Tag & { item_tags: { count: number }[] })[];
-    return html(page('Tags', tagIndex(rows.map((r) => ({ id: r.id, name: r.name, count: r.item_tags[0]?.count ?? 0 }))), member));
+    return html(page('Tags', tagIndex(rows.map((r) => ({ id: r.id, name: r.name, count: r.item_tags[0]?.count ?? 0 }))), member, true));
   }
   if (!uuid(id)) throw new HttpError(404, 'This tag could not be found.');
   const tag = await getTag(db, id);
@@ -78,7 +78,7 @@ export async function tagsGet(db: Database, member: Member, id: string | undefin
   const items = rows.flatMap((r) => (r.items ? [{ ...r.items, category: r.items.categories?.name ?? '' }] : []))
     .sort((a, b) => a.category.localeCompare(b.category) || a.title.localeCompare(b.title));
   const others = member.role === 'owner' ? (await visibleTags(db)).filter((t) => t.id !== id) : [];
-  return html(page(tag.name, tagPage(member, tag, items, others, url.searchParams.get('message')?.slice(0, 240) || ''), member));
+  return html(page(tag.name, tagPage(member, tag, items, others, url.searchParams.get('message')?.slice(0, 240) || ''), member, true));
 }
 
 // POST /tags/<id>/(rename|merge|delete), owner only.
