@@ -535,3 +535,22 @@ test('collection home lists service and warranty dates due soon', async () => {
   assert.match(html, /<h2>Due soon<\/h2>[\s\S]*href="\/c\/A\/i#service">Sub &lt;1&gt;<\/a>[\s\S]*Service overdue since Dec 1, 2026/);
   assert.doesNotMatch(categoryGrid(member, cats), /Due soon/);
 });
+
+test('sidebar groups tags, sharing, two-factor and sign out under Settings', async () => {
+  const { page } = await import('../lib/views.ts');
+  const nav = (m: unknown) => page('T', '', m as never).match(/<nav aria-label="Main navigation">([\s\S]*?)<\/nav>/)![1];
+  const [main, settings] = nav(owner).split('<details class="settings">');
+  assert.match(main, /href="\/">Collection[\s\S]*href="\/blog"[\s\S]*href="\/categories"/);
+  assert.doesNotMatch(main, /\/tags|\/sharing|\/mfa|sign-out/);
+  assert.match(settings, /<summary>Settings<\/summary>[\s\S]*href="\/tags"[\s\S]*href="\/sharing"[\s\S]*href="\/mfa"[\s\S]*action="\/auth\/sign-out"/);
+  assert.doesNotMatch(nav(member), /\/sharing|\/categories/);
+  assert.match(nav(member), /<details class="settings">[\s\S]*href="\/tags"[\s\S]*href="\/mfa"/);
+  assert.doesNotMatch(nav(null), /Settings/);
+});
+
+test('Settings opens on its own pages only', async () => {
+  const { page, mfaSettings } = await import('../lib/views.ts');
+  assert.match(page('T', '', owner), /<details class="settings">/);
+  assert.match(page('Tags', '', owner, true), /<details class="settings" open>/);
+  assert.match(mfaSettings(owner, [], ''), /<details class="settings" open>/);
+});

@@ -38,7 +38,7 @@ export async function sharingGet(db: Database, member: Member, request: Request,
     email: i.email, grants: grantsByEmail.get(i.email) ?? {},
   }));
   return html(page('Sharing', sharing(member, people, pending, categories, `${homeUrl(request)}/accept-invite`,
-    url.searchParams.get('message')?.slice(0, 240) || ''), member));
+    url.searchParams.get('message')?.slice(0, 240) || ''), member, true));
 }
 
 export async function sharingPost(db: Database, member: Member, parts: string[], form: FormData) {

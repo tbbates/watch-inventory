@@ -15,7 +15,7 @@ export function markdown(source: string) {
   return md.parse(source, { async: false });
 }
 
-export function page(title: string, content: string, member?: Member | null) {
+export function page(title: string, content: string, member?: Member | null, settingsOpen = false) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true}'>
@@ -30,9 +30,11 @@ export function page(title: string, content: string, member?: Member | null) {
 <a class="wordmark" href="/">Zeit Safe</a>
 ${member ? '<form class="site-search" action="/search" role="search"><input type="search" name="q" aria-label="Search the collection" placeholder="Search" maxlength="200"></form>' : ''}</header>
 <div class="shell"><aside id="sidebar" class="sidebar"><nav aria-label="Main navigation">
-${member ? '<a href="/">Collection</a><a href="/tags">Tags</a>' : ''}<a href="/blog">Blog</a>
-${member?.role === 'owner' ? '<a href="/categories">Categories</a><a href="/sharing">Sharing</a>' : ''}
-${member ? '<a href="/mfa">Two-factor</a><form action="/auth/sign-out" method="post"><button>Sign out</button></form>' : '<a href="/sign-in">Sign in</a>'}
+${member ? '<a href="/">Collection</a>' : ''}<a href="/blog">Blog</a>
+${member?.role === 'owner' ? '<a href="/categories">Categories</a>' : ''}
+${member ? `<details class="settings"${settingsOpen ? ' open' : ''}><summary>Settings</summary><a href="/tags">Tags</a>
+${member.role === 'owner' ? '<a href="/sharing">Sharing</a>' : ''}<a href="/mfa">Two-factor</a>
+<form action="/auth/sign-out" method="post"><button>Sign out</button></form></details>` : '<a href="/sign-in">Sign in</a>'}
 </nav></aside><main id="main" class="container">${content}</main></div></body></html>`;
 }
 
@@ -565,7 +567,7 @@ export function mfaSettings(member: Member | null, factors: Authenticator[], mes
     : '<p>Two-factor sign-in is off for your account.</p>';
   return page('Two-factor', `<div class="page-heading"><h1>Two-factor sign-in</h1>
     <a class="button" href="/mfa?add=1">${factors.length ? 'Add a backup authenticator' : 'Turn on two-factor'}</a></div>${notice(message)}
-    ${list}${member?.role === 'owner' ? '<p class="muted">The owner account always needs at least one authenticator.</p>' : ''}${recoveryHelp}`, member);
+    ${list}${member?.role === 'owner' ? '<p class="muted">The owner account always needs at least one authenticator.</p>' : ''}${recoveryHelp}`, member, true);
 }
 
 function tagChips(tags: Tag[] = []) {
