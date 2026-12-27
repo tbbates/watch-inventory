@@ -1,4 +1,4 @@
-import { canEdit, dateLabel, displayFieldValue, dueText, escape as e, isImageName, money, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
+import { canEdit, dateLabel, displayFieldValue, dueText, escape as e, includedLabels, isImageName, money, showChoices, statusLabels, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
 import type { Attachment, Category, CategoryField, DueRow, Entry, Item, ItemPhoto, ItemValue, Member, Post, Price, ServiceRecord, Tag, Valuation, ValueSummary } from './model.ts';
 import { Marked } from 'marked';
 
@@ -193,7 +193,7 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
   const chosen = params.getAll('cols');
   const colInputs = params.has('cols') ? ['', ...chosen.filter(Boolean)].map((id) => `<input type="hidden" name="cols" value="${e(id)}">`).join('') : '';
   const exportParams = new URLSearchParams();
-  for (const key of ['q', 'sort', 'tag']) if (params.get(key)) exportParams.set(key, params.get(key)!);
+  for (const key of ['q', 'sort', 'tag', 'show']) if (params.get(key)) exportParams.set(key, params.get(key)!);
   for (const id of params.has('cols') ? ['', ...chosen.filter(Boolean)] : []) exportParams.append('cols', id);
   const byItem = new Map<string, Map<string, ItemValue>>();
   for (const v of values) {
@@ -206,16 +206,16 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
   const addButton = editable ? `<a class="button" href="/c/${category.id}/new">Add to ${e(category.name)}</a>` : '';
 
   const contents = !items.length
-    ? `<div class="empty"><h2>${total === 0 && !params.get('q') && !params.get('tag') ? `No items in ${e(category.name)} yet` : 'No matching items'}</h2>${addButton}</div>`
+    ? `<div class="empty"><h2>${total === 0 && !params.get('q') && !params.get('tag') && !params.get('show') ? `No items in ${e(category.name)} yet` : 'No matching items'}</h2>${addButton}</div>`
     : table
       ? `<div class="table-wrap"><table><thead><tr><th>Name</th>${columns.map((f) => `<th>${e(f.label)}</th>`).join('')}</tr></thead>
-        <tbody>${items.map((item) => `<tr><td><a href="/c/${category.id}/${item.id}">${e(item.title)}</a>${tagChips(tags.get(item.id))}</td>
+        <tbody>${items.map((item) => `<tr><td><a href="/c/${category.id}/${item.id}">${e(item.title)}</a>${statusBadge(item)}${tagChips(tags.get(item.id))}</td>
         ${columns.map((f) => `<td>${e(displayFieldValue(f, byItem.get(item.id)?.get(f.id)))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
       : `<div class="gallery">${items.map((item) => {
         const cover = covers.get(item.id);
         return `<a href="/c/${category.id}/${item.id}" class="watch-card"><div class="watch-frame">${cover
           ? `<img src="${photoUrl(cover)}" alt="${e(item.title)}" loading="lazy">` : '<span class="photo-placeholder">No photo</span>'}</div>
-          <div class="watch-caption"><h2>${e(item.title)}</h2>${tagLabels(tags.get(item.id))}</div></a>`;
+          <div class="watch-caption"><h2>${e(item.title)}</h2>${statusBadge(item)}${tagLabels(tags.get(item.id))}</div></a>`;
       }).join('')}</div>`;
   const pages = Math.ceil(total / pageSize);
 
@@ -229,6 +229,7 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
     <label class="search">Search <input type="search" name="q" value="${e(params.get('q'))}" placeholder="Name"></label>
     <label>Sort by <select name="sort">${[['Recently added', 'recent'], ['Name', 'title']]
       .map(([label, key]) => option(label, key, params.get('sort') ?? 'recent')).join('')}</select></label>
+    <label>Show <select name="show">${showChoices.map(([key, label]) => option(label, key, params.get('show') ?? 'collection')).join('')}</select></label>
     ${filterTags.length ? `<label>Tag <select name="tag"><option value="">Any</option>${filterTags
       .map((t) => option(t.name, t.id, params.get('tag') ?? '')).join('')}</select></label>` : ''}
     <div class="filter-actions"><button class="button secondary">Apply</button><a href="/c/${category.id}">Clear</a></div>
@@ -237,7 +238,7 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
   </div></div>
   ${table ? `<div class="table-tools"><details class="column-picker"><summary>Columns</summary>
     <form method="get" action="/c/${category.id}"><input type="hidden" name="view" value="table">
-    ${['q', 'sort', 'tag'].map((key) => params.get(key) ? `<input type="hidden" name="${key}" value="${e(params.get(key))}">` : '').join('')}
+    ${['q', 'sort', 'tag', 'show'].map((key) => params.get(key) ? `<input type="hidden" name="${key}" value="${e(params.get(key))}">` : '').join('')}
     <input type="hidden" name="cols" value="">
     ${fields.map((f) => `<label class="check"><input type="checkbox" name="cols" value="${f.id}"${columns.includes(f) ? ' checked' : ''}> ${e(f.label)}</label>`).join('')}
     <button class="button secondary">Apply</button></form></details>
@@ -380,6 +381,29 @@ function valueSection(base: string, history: Valuation[], paid: Price | undefine
       <button class="button secondary">Add value</button></form>` : ''}</section>`;
 }
 
+function statusBadge(item: Item) {
+  return item.status && item.status !== 'owned' ? `<span class="status">${e(statusLabels[item.status])}</span>` : '';
+}
+
+function statusSection(base: string, item: Item, editable: boolean) {
+  const status = item.status ?? 'owned';
+  const included = item.included ?? [];
+  const went = [e(item.departed_to), item.departed_on ? e(dateLabel(item.departed_on)) : ''].filter(Boolean).join(', ');
+  return `<section class="section" id="status"><h2>Status and provenance</h2>
+    <dl class="specs"><div><dt>Status</dt><dd>${e(statusLabels[status])}</dd></div>
+    <div><dt>Came from</dt><dd>${e(item.acquired_from) || '<span class="muted">Not recorded</span>'}</dd></div>
+    ${went ? `<div><dt>Went to</dt><dd>${went}</dd></div>` : ''}
+    <div><dt>Included</dt><dd>${e(included.map((k) => includedLabels[k] ?? k).join(', ')) || 'Nothing recorded'}</dd></div></dl>
+    ${editable ? `<details class="attach"><summary>Change status and provenance</summary><form method="post" action="${base}" class="stack">
+      <label>Status <select name="status">${Object.entries(statusLabels).map(([k, l]) => option(l, k, status)).join('')}</select></label>
+      <label>Came from <input name="acquired_from" value="${e(item.acquired_from)}" maxlength="160" placeholder="Optional"></label>
+      <label>Went to <input name="departed_to" value="${e(item.departed_to)}" maxlength="160" placeholder="Optional"></label>
+      <label>Date it left <input type="date" name="departed_on" value="${e(item.departed_on)}"></label>
+      <fieldset><legend>Included</legend>${Object.entries(includedLabels).map(([k, l]) =>
+        `<label class="check"><input type="checkbox" name="included" value="${k}"${included.includes(k) ? ' checked' : ''}> ${e(l)}</label>`).join('')}</fieldset>
+      <button class="button secondary">Save</button></form></details>` : ''}</section>`;
+}
+
 function serviceFields(today: string, r?: ServiceRecord) {
   return `<label>Date <input type="date" name="serviced_on" value="${e(r?.serviced_on ?? today)}" max="${today}" required></label>
     <label>Done by <input name="serviced_by" value="${e(r?.serviced_by)}" maxlength="160" placeholder="Optional"></label>
@@ -427,13 +451,14 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
       ${editable && photos.length ? `<form id="bulk-remove" class="bulk-remove" method="post" action="/c/${category.id}/${item.id}/photos/remove" data-confirm="Remove the selected photos?">
         <button class="button secondary">Remove selected</button></form>` : ''}</section>
       ${editable ? photoUpload(`/c/${category.id}/${item.id}/upload`, true) : ''}
-    </div><div><p class="manufacturer">${e(category.name)}</p><h1>${e(item.title)}</h1>
+    </div><div><p class="manufacturer">${e(category.name)}</p><h1>${e(item.title)}</h1>${statusBadge(item) ? `<p>${statusBadge(item)}</p>` : ''}
       <p class="inline-actions">${editable ? `<a class="button secondary" href="/c/${category.id}/${item.id}/edit">Edit item</a>` : ''}
         <a class="button secondary" href="/c/${category.id}/${item.id}/report">Insurance report</a></p>
       ${specs.length ? `<h2>Details</h2><dl class="specs">${specs.map(([k, val]) => `<div><dt>${e(k)}</dt><dd>${e(val)}</dd></div>`).join('')}</dl>` : ''}
       ${tagsSection(`/c/${category.id}/${item.id}/tags`, tags, allTags, editable)}
     </div>
-  </div>${valueSection(`/c/${category.id}/${item.id}/valuations`, valuations, purchasePrices(fields, values.map((v) => ({ ...v, item_id: item.id }))).get(item.id), editable)}
+  </div>${statusSection(`/c/${category.id}/${item.id}/status`, item, editable)}
+  ${valueSection(`/c/${category.id}/${item.id}/valuations`, valuations, purchasePrices(fields, values.map((v) => ({ ...v, item_id: item.id }))).get(item.id), editable)}
   ${serviceSection(`/c/${category.id}/${item.id}/service`, item, service, editable)}
   ${attachmentsSection(`/c/${category.id}/${item.id}/attachments`, attachments.filter((a) => !a.entry_id), editable)}
   ${itemJournal(category.id, item, entries, attachments, member)}

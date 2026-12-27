@@ -1,7 +1,7 @@
 import { categoryAttachments, itemAttachments, removeAttachmentFiles } from './attachments.ts';
 import { ensure, html, HttpError, noCache, redirect } from './http.ts';
 import type { Database } from './http.ts';
-import { attachmentDisposition, canEdit, canView, displayFieldValue, dueSoon, InputError, itemFromForm, tableColumns, uuid, value } from './model.ts';
+import { attachmentDisposition, canEdit, canView, displayFieldValue, dueSoon, heldStatuses, InputError, showStatuses, statusFromForm, itemFromForm, tableColumns, uuid, value } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member } from './model.ts';
 import { categoryTags, tagsForItems, visibleTags } from './tags.ts';
 import { collectionTotals, itemValuations } from './valuations.ts';
@@ -64,7 +64,7 @@ export async function chooser(db: Database, member: Member) {
   const [categories, totals, due] = await Promise.all([
     db.from('categories').select('*').order('position'), collectionTotals(db),
     db.from('items').select('id, category_id, title, created_at, next_service_due, warranty_ends')
-      .or(`next_service_due.lte.${ahead},warranty_ends.lte.${ahead}`),
+      .in('status', heldStatuses).or(`next_service_due.lte.${ahead},warranty_ends.lte.${ahead}`),
   ]);
   return html(page('My Collection', categoryGrid(member, (ensure(categories) ?? []) as Category[], totals,
     dueSoon((ensure(due) ?? []) as Item[], today)), member));
@@ -79,6 +79,8 @@ function itemQuery(db: Database, categoryId: string, params: URLSearchParams) {
     ? db.from('items').select('*, item_tags!inner(tag_id)', { count: 'exact' }).eq('category_id', categoryId).eq('item_tags.tag_id', tag)
     : db.from('items').select('*', { count: 'exact' }).eq('category_id', categoryId);
   if (search) query = query.ilike('title', `%${search.replace(/[\\%_]/g, '\\$&')}%`);
+  const statuses = showStatuses(params);
+  if (statuses) query = query.in('status', statuses);
   return query.order(sort === 'title' ? 'title' : 'created_at', { ascending: sort === 'title' }).order('id');
 }
 
@@ -203,6 +205,9 @@ export async function itemPost(db: Database, member: Member, categoryId: string,
 
   const item = await getItem(db, id, categoryId);
   switch (action) {
+    case 'status':
+      ensure(await db.from('items').update(statusFromForm(form)).eq('id', id));
+      return redirect(`${base}#status`);
     case 'journal': {
       const body = value(form, 'body', 12000);
       if (!body) throw new InputError('Write a journal entry before saving.');

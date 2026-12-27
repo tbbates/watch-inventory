@@ -1,7 +1,7 @@
 import { allRows, getItem, requireEditor } from './collection.ts';
 import { ensure, HttpError, redirect } from './http.ts';
 import type { Database } from './http.ts';
-import { InputError, purchasePrices, uuid, valuationFromForm, valueTotals } from './model.ts';
+import { heldStatuses, InputError, purchasePrices, uuid, valuationFromForm, valueTotals } from './model.ts';
 import type { CategoryField, ItemValue, Member, Price, Valuation } from './model.ts';
 import type { CollectionTotals } from './views.ts';
 
@@ -13,13 +13,13 @@ export async function itemValuations(db: Database, itemId: string) {
 export const currentPrices = (rows: Pick<Valuation, 'item_id' | 'amount' | 'currency'>[]) =>
   new Map<string, Price>(rows.map((v) => [v.item_id, { amount: Number(v.amount), currency: v.currency }]));
 
-// Value totals per category and overall, from what the member can see.
+// Value totals per category and overall, from held items the member can see.
 // ponytail: loads every visible item id, price and current value; fine at personal scale,
 // move the sums into SQL if the collection grows to many thousands of items.
 export async function collectionTotals(db: Database, categoryId?: string): Promise<CollectionTotals> {
   const [items, fields, current] = await Promise.all([
     allRows<{ id: string; category_id: string }>(() => {
-      const q = db.from('items').select('id, category_id');
+      const q = db.from('items').select('id, category_id').in('status', heldStatuses);
       return (categoryId ? q.eq('category_id', categoryId) : q).order('id');
     }),
     (() => {
