@@ -1,10 +1,11 @@
 import { attachmentGet, attachmentPost } from '../../lib/attachments.ts';
+import { exportCollection, restoreGet, restorePost } from '../../lib/backup.ts';
 import { authGet, authPost } from '../../lib/auth.ts';
 import { blogGet, blogSave } from '../../lib/blog.ts';
 import { categoriesGet, categoriesPost } from '../../lib/categories.ts';
 import { categoryExport, categoryList, chooser, itemGet, itemPost } from '../../lib/collection.ts';
 import { assertOrigin, currentMember, database, html, HttpError, noCache, redirect, requireMember } from '../../lib/http.ts';
-import { exportCollection, iconGet, photoAction, photoGet, photosRemove, upload } from '../../lib/media.ts';
+import { iconGet, photoAction, photoGet, photosRemove, upload } from '../../lib/media.ts';
 import { InputError, uuid } from '../../lib/model.ts';
 import { sharingGet, sharingPost } from '../../lib/sharing.ts';
 import { issuePage } from '../../lib/views.ts';
@@ -53,6 +54,7 @@ export async function GET(request: Request) {
     }
     if (section === 'sharing' && !p1) return await sharingGet(db, member, request, url);
     if (section === 'export' && !p1) return await exportCollection(db, member);
+    if (section === 'restore' && !p1) return restoreGet(member);
     throw new HttpError(404, 'Check the address or go back to the collection.');
   } catch (error) {
     return fail(error);
@@ -63,9 +65,13 @@ export async function POST(request: Request) {
   const url = new URL(request.url);
   const parts = url.pathname.split('/').filter(Boolean);
   const [section, p1, p2, p3, p4, p5] = parts;
-  const uploading = parts.at(-1) === 'upload';
+  const uploading = parts.at(-1) === 'upload' || section === 'restore';
   try {
     assertOrigin(request);
+    if (section === 'restore' && p1 && !p2) {
+      const db = await database();
+      return await restorePost(db, await requireMember(db), p1, request);
+    }
     const form = await request.formData();
     if (section === 'auth') return await authPost(request, url.pathname, form);
 

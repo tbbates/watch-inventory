@@ -1,4 +1,3 @@
-import { strToU8, Zip, ZipPassThrough } from 'fflate';
 import { ownerPost, publicPost } from './blog.ts';
 import { requireEditor } from './collection.ts';
 import { ensure, HttpError, noCache, redirect, requireOwner } from './http.ts';
@@ -136,73 +135,4 @@ export async function iconGet(db: Database, member: Member | null, categoryId: s
   const { data: image, error } = await db.storage.from('category-icons').download(path);
   if (error || !image) return new Response(null, { status: 404, headers: noCache });
   return imageResponse(image);
-}
-
-async function exportRows(db: Database, table: string) {
-  const rows = [];
-  const limit = 500;
-  for (let offset = 0; ; offset += limit) {
-    const batch = ensure(await db.from(table).select('*').order('id').range(offset, offset + limit - 1)) ?? [];
-    rows.push(...batch);
-    if (batch.length < limit) return rows;
-  }
-}
-
-export async function exportCollection(db: Database, member: Member) {
-  requireOwner(member);
-  const [categories, fields, items, values, photos, journal] = await Promise.all([
-    exportRows(db, 'categories'),
-    exportRows(db, 'category_fields'),
-    exportRows(db, 'items'),
-    exportRows(db, 'item_values'),
-    exportRows(db, 'item_photos') as Promise<ItemPhoto[]>,
-    exportRows(db, 'journal_entries'),
-  ]);
-  const { readable: archive, writable } = new TransformStream<Uint8Array>();
-  const writer = writable.getWriter();
-  let pending = Promise.resolve();
-  const zip = new Zip((error, chunk) => {
-    if (error) pending = pending.then(() => { throw error; });
-    else if (chunk.length) pending = pending.then(() => writer.write(chunk));
-  });
-
-  async function streamArchive() {
-    const manifest = new ZipPassThrough('inventory.json');
-    zip.add(manifest);
-    manifest.push(strToU8(JSON.stringify({ categories, fields, items, values, photos, journal }, null, 2)), true);
-    await pending;
-    for (const photo of photos) {
-      if (!uuid(photo.id) || !allowedPath.test(photo.path)) throw new Error('Invalid photo path in inventory.');
-      const image = ensure(await db.storage.from('watch-photos').download(photo.path));
-      const filename = photo.filename.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const file = new ZipPassThrough(`photos/${photo.item_id}/${photo.id}-${filename}`);
-      zip.add(file);
-      const reader = image!.stream().getReader();
-      try {
-        for (;;) {
-          const chunk = await reader.read();
-          file.push(chunk.value ?? new Uint8Array(), chunk.done);
-          await pending;
-          if (chunk.done) break;
-        }
-      } finally {
-        await reader.cancel();
-      }
-    }
-    zip.end();
-    await pending;
-    await writer.close();
-  }
-
-  void streamArchive().catch(async (error) => {
-    zip.terminate();
-    await writer.abort(error).catch(() => {});
-  });
-  return new Response(archive, {
-    headers: {
-      ...noCache,
-      'Content-Type': 'application/zip',
-      'Content-Disposition': 'attachment; filename="zeitsafe-collection.zip"',
-    },
-  });
 }

@@ -1,0 +1,137 @@
+-- Round trip: snapshot fixtures as a v2 manifest, empty the collection, restore.
+begin;
+
+create function pg_temp.check(passed boolean, description text)
+returns void language plpgsql as $$
+begin
+  if passed is distinct from true then
+    raise exception 'Restore test failed: %', description;
+  end if;
+end;
+$$;
+
+create function pg_temp.fails(statement text, state text, description text)
+returns void language plpgsql as $$
+begin
+  execute statement;
+  raise exception 'Expected failure: %', description;
+exception when others then
+  if sqlstate <> state then
+    raise exception 'Restore test failed: % (got % %)', description, sqlstate, sqlerrm;
+  end if;
+end;
+$$;
+
+create function pg_temp.sign_in(user_id uuid, email text)
+returns void language sql as $$
+  select set_config('request.jwt.claims',
+    jsonb_build_object('sub', user_id, 'email', email, 'role', 'authenticated')::text, true);
+$$;
+
+-- Every table in the backup, as the export writes it.
+create function pg_temp.snapshot()
+returns jsonb language sql as $$
+  select jsonb_build_object('version', 2,
+    'categories', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.categories t),
+    'fields', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.category_fields t),
+    'items', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.items t),
+    'values', (select coalesce(jsonb_agg(to_jsonb(t) order by item_id, field_id), '[]') from public.item_values t),
+    'photos', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.item_photos t),
+    'journal', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.journal_entries t),
+    'attachments', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.attachments t),
+    'blog_posts', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.blog_posts t),
+    'members', (select coalesce(jsonb_agg(to_jsonb(t) order by user_id), '[]') from public.members t),
+    'member_categories', (select coalesce(jsonb_agg(to_jsonb(t) order by user_id, category_id), '[]') from public.member_categories t),
+    'collection_invites', (select coalesce(jsonb_agg(to_jsonb(t) order by email), '[]') from public.collection_invites t),
+    'invite_categories', (select coalesce(jsonb_agg(to_jsonb(t) order by email, category_id), '[]') from public.invite_categories t));
+$$;
+
+insert into auth.users (id, email, email_confirmed_at) values
+  ('00000000-0000-0000-0000-000000000001', 'owner@example.test', now()),
+  ('00000000-0000-0000-0000-000000000002', 'member@example.test', now());
+insert into public.members (user_id, email, role) values
+  ('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'owner'),
+  ('00000000-0000-0000-0000-000000000002', 'member@example.test', 'member');
+
+-- Fixtures replace the seeded categories so the snapshot holds only them.
+delete from public.categories;
+insert into public.categories (id, name, position, icon_path, icon_title, hide_name) values
+  ('a0000000-0000-0000-0000-000000000001', 'Alpha', 0, 'a0000000-0000-0000-0000-000000000001/aaaaaaaa-0000-0000-0000-000000000001.png', 'A', true);
+insert into public.category_fields (id, category_id, label, field_type, options, position, required) values
+  ('f0000000-0000-0000-0000-0000000000fa', 'a0000000-0000-0000-0000-000000000001', 'Metal', 'select', '{Gold,Steel}', 0, true);
+insert into public.items (id, category_id, title, created_at) values
+  ('10000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-000000000001', 'Alpha item', '2026-01-02T03:04:05Z');
+insert into public.item_values (item_id, field_id, value_text)
+  values ('10000000-0000-0000-0000-0000000000a1', 'f0000000-0000-0000-0000-0000000000fa', 'Gold');
+insert into public.item_photos (id, item_id, path, filename, is_cover) values
+  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1',
+   '10000000-0000-0000-0000-0000000000a1/bbbbbbbb-0000-0000-0000-000000000001.jpg', 'one.jpg', true);
+insert into public.journal_entries (id, item_id, author_id, author_email, body, created_at) values
+  ('30000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1',
+   '00000000-0000-0000-0000-000000000002', 'member@example.test', 'Member entry', '2026-02-03T04:05:06Z');
+insert into public.attachments (id, item_id, entry_id, path, filename, is_cover) values
+  ('40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1', '30000000-0000-0000-0000-000000000001',
+   'i/10000000-0000-0000-0000-0000000000a1/cccccccc-0000-0000-0000-000000000001', 'wrist.jpg', true);
+insert into public.attachments (id, category_id, url, label) values
+  ('40000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'https://example.test/manual', 'Manual');
+insert into public.blog_posts (id, slug, title, body, published_at, image_path, item_id, discussion_enabled) values
+  ('50000000-0000-0000-0000-000000000001', 'first', 'First', 'Body', '2026-03-04T05:06:07Z',
+   '50000000-0000-0000-0000-000000000001/dddddddd-0000-0000-0000-000000000001.jpg', '10000000-0000-0000-0000-0000000000a1', true);
+insert into public.member_categories (user_id, category_id, role) values
+  ('00000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'editor');
+insert into public.collection_invites (email) values ('invited@example.test');
+insert into public.invite_categories (email, category_id, role)
+  values ('invited@example.test', 'a0000000-0000-0000-0000-000000000001', 'viewer');
+
+create temp table expected as select pg_temp.snapshot() as manifest;
+-- A grant whose account no longer exists should come back as an invite.
+create temp table backup as select manifest
+  || jsonb_build_object('member_categories', manifest -> 'member_categories' || jsonb_build_array(jsonb_build_object(
+       'user_id', '00000000-0000-0000-0000-000000000009', 'category_id', 'a0000000-0000-0000-0000-000000000001', 'role', 'viewer')))
+  || jsonb_build_object('members', manifest -> 'members' || jsonb_build_array(jsonb_build_object(
+       'user_id', '00000000-0000-0000-0000-000000000009', 'email', 'Gone@example.test', 'role', 'member')))
+  as manifest from expected;
+grant select on expected, backup to authenticated;
+
+set local role authenticated;
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000002', 'member@example.test');
+select pg_temp.fails('select public.restore_collection((select manifest from backup), false)', '42501',
+  'a member cannot restore');
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test');
+select pg_temp.fails('select public.restore_collection((select manifest from backup), false)', '55000',
+  'restore refuses a non-empty collection');
+select pg_temp.fails($q$select public.restore_collection('{"version":1}', false)$q$, '22023',
+  'restore refuses other manifest versions');
+
+-- Empty the collection, leaving one empty category, like a fresh project's seeds.
+reset role;
+delete from public.blog_posts;
+delete from public.categories;
+delete from public.collection_invites;
+insert into public.categories (name, position) values ('Seeded', 0);
+set local role authenticated;
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test');
+
+create temp table dry as select public.restore_collection((select manifest from backup), false) as r;
+select pg_temp.check((select r ->> 'applied' from dry) = 'false', 'dry run reports not applied');
+select pg_temp.check((select (r ->> 'items')::int = 1 and (r ->> 'attachments')::int = 2 and (r ->> 'journal')::int = 1
+  and (r ->> 'grants_restored')::int = 1 and (r ->> 'grants_as_invites')::int = 1 from dry), 'dry run counts');
+select pg_temp.check((select r -> 'removed_categories' = '["Seeded"]' from dry), 'dry run lists replaced categories');
+select pg_temp.check((select array_agg(name) from public.categories) = array['Seeded'], 'dry run changes nothing');
+select pg_temp.check(not exists (select from public.items), 'dry run inserts nothing');
+
+create temp table done as select public.restore_collection((select manifest from backup), true) as r;
+select pg_temp.check((select r ->> 'applied' from done) = 'true', 'restore reports applied');
+
+reset role;
+select pg_temp.check((select pg_temp.snapshot()
+  - 'collection_invites' - 'invite_categories' = manifest - 'collection_invites' - 'invite_categories' from expected),
+  'restored rows match the backup');
+select pg_temp.check((select array_agg(email order by email) from public.collection_invites)
+  = array['gone@example.test', 'invited@example.test'], 'invites restored, missing account becomes an invite');
+select pg_temp.check((select array_agg(email || ':' || role order by email) from public.invite_categories)
+  = array['gone@example.test:viewer', 'invited@example.test:viewer'], 'invite grants restored');
+
+select '1..1' as tap
+union all select 'ok 1 - Zeit Safe restore round trip';
+rollback;

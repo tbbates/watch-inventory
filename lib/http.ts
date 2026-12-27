@@ -1,10 +1,11 @@
 import { createServerClient } from '@supabase/ssr';
-import { cookies } from 'next/headers';
 import type { Member } from './model.ts';
 
 export class HttpError extends Error {
-  constructor(readonly status: number, message: string) {
+  readonly status: number;
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
 }
 
@@ -34,6 +35,8 @@ export async function database() {
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) throw new HttpError(503, 'This installation is waiting for its Supabase configuration.');
+  // Imported here so tests can load this module outside Next.
+  const { cookies } = await import('next/headers');
   const cookieStore = await cookies();
   return createServerClient(url, key, {
     cookies: {
