@@ -59,6 +59,17 @@ insert into public.item_photos (id, item_id, path, filename, is_cover) values
 insert into public.journal_entries (item_id, author_id, author_email, body) values
   ('10000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'owner@example.test', 'Owner entry'),
   ('10000000-0000-0000-0000-0000000000b2', '00000000-0000-0000-0000-000000000001', 'owner@example.test', 'Beta entry');
+insert into public.journal_entries (id, item_id, author_id, author_email, body) values
+  ('30000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'owner@example.test', 'Alpha dated'),
+  ('30000000-0000-0000-0000-0000000000c3', '10000000-0000-0000-0000-0000000000c3', '00000000-0000-0000-0000-000000000001', 'owner@example.test', 'Gamma entry');
+
+-- Attachments: an item file in each category, a Beta category link, an Alpha journal image.
+insert into public.attachments (id, item_id, entry_id, path, filename, url, category_id) values
+  ('40000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1', null, 'i/10000000-0000-0000-0000-0000000000a1/a', 'a.pdf', null, null),
+  ('40000000-0000-0000-0000-0000000000a2', '10000000-0000-0000-0000-0000000000a1', '30000000-0000-0000-0000-0000000000a1', 'i/10000000-0000-0000-0000-0000000000a1/img', 'wrist.jpg', null, null),
+  ('40000000-0000-0000-0000-0000000000b1', '10000000-0000-0000-0000-0000000000b2', null, 'i/10000000-0000-0000-0000-0000000000b2/b', 'b.pdf', null, null),
+  ('40000000-0000-0000-0000-0000000000b2', null, null, null, null, 'https://example.test/beta', 'b0000000-0000-0000-0000-000000000002'),
+  ('40000000-0000-0000-0000-0000000000c1', '10000000-0000-0000-0000-0000000000c3', null, 'i/10000000-0000-0000-0000-0000000000c3/c', 'c.pdf', null, null);
 
 -- Owner and one member: editor on Alpha, viewer on Beta, no access to Gamma.
 insert into public.members (user_id, email, role) values
@@ -80,6 +91,7 @@ insert into public.blog_posts (slug, title, body, published_at, image_path, item
 insert into storage.objects (bucket_id, name) values
   ('watch-photos', '10000000-0000-0000-0000-0000000000a1/one.jpg'),
   ('watch-photos', '10000000-0000-0000-0000-0000000000c3/gamma.jpg'),
+  ('attachments', 'i/10000000-0000-0000-0000-0000000000b2/b'), ('attachments', 'i/10000000-0000-0000-0000-0000000000c3/c'),
   ('blog-photos', 'published.jpg'), ('blog-photos', 'draft.jpg');
 
 -- Anonymous.
@@ -124,7 +136,7 @@ select pg_temp.check_permission((select count(*) from public.member_categories) 
 select pg_temp.check_permission(not exists (select from public.member_categories
   where user_id <> '00000000-0000-0000-0000-000000000002'), 'member cannot read other grants');
 select pg_temp.check_permission((select count(*) from public.items) = 2, 'member sees items only in granted categories');
-select pg_temp.check_permission((select count(*) from public.journal_entries) = 2, 'member reads journal in granted categories');
+select pg_temp.check_permission((select count(*) from public.journal_entries) = 3, 'member reads journal in granted categories');
 insert into public.items (category_id, title) values ('a0000000-0000-0000-0000-000000000001', 'Editor add');
 select pg_temp.denied($q$insert into public.items (category_id, title) values ('b0000000-0000-0000-0000-000000000002', 'Viewer add')$q$,
   'viewer cannot create items in a view-only category');
@@ -164,6 +176,61 @@ select pg_temp.check_permission(exists (select from public.item_photos
 select pg_temp.denied($q$insert into public.item_photos (item_id, path, filename)
   values ('10000000-0000-0000-0000-0000000000b2', '10000000-0000-0000-0000-0000000000b2/y.jpg', 'y.jpg')$q$,
   'viewer cannot record photos');
+
+-- Journal edits stay inside categories the member edits.
+update public.journal_entries set body = 'Gamma edit' where id = '30000000-0000-0000-0000-0000000000c3';
+reset role;
+select pg_temp.check_permission((select body from public.journal_entries
+  where id = '30000000-0000-0000-0000-0000000000c3') = 'Gamma entry', 'member cannot edit journal in an ungranted category');
+set local role authenticated;
+select pg_temp.denied($q$update public.journal_entries set item_id = '10000000-0000-0000-0000-0000000000b2'
+  where id = '30000000-0000-0000-0000-0000000000a1'$q$, 'journal entries cannot move to another item');
+select pg_temp.denied($q$update public.journal_entries set created_at = now()
+  where id = '30000000-0000-0000-0000-0000000000a1'$q$, 'journal dates cannot be edited');
+
+-- Attachments follow the owning category.
+select pg_temp.check_permission((select array_agg(id::text order by id) from public.attachments) = array[
+  '40000000-0000-0000-0000-0000000000a1', '40000000-0000-0000-0000-0000000000a2',
+  '40000000-0000-0000-0000-0000000000b1', '40000000-0000-0000-0000-0000000000b2'],
+  'member sees attachments only in granted categories');
+insert into public.attachments (item_id, url) values ('10000000-0000-0000-0000-0000000000a1', 'https://example.test/a');
+insert into public.attachments (category_id, url) values ('a0000000-0000-0000-0000-000000000001', 'https://example.test/cat');
+insert into public.attachments (item_id, entry_id, url)
+  values ('10000000-0000-0000-0000-0000000000a1', '30000000-0000-0000-0000-0000000000a1', 'https://example.test/entry');
+select pg_temp.check_permission((select count(*) from public.attachments where url like 'https://example.test/%' and url <> 'https://example.test/beta') = 3,
+  'editor can attach to an item, a category and a journal entry');
+select pg_temp.denied($q$insert into public.attachments (item_id, url)
+  values ('10000000-0000-0000-0000-0000000000b2', 'https://example.test/x')$q$, 'viewer cannot attach');
+select pg_temp.denied($q$insert into public.attachments (item_id, url)
+  values ('10000000-0000-0000-0000-0000000000c3', 'https://example.test/x')$q$, 'member cannot attach in an ungranted category');
+select pg_temp.denied($q$insert into public.attachments (item_id, entry_id, url)
+  values ('10000000-0000-0000-0000-0000000000a1', '30000000-0000-0000-0000-0000000000c3', 'https://example.test/x')$q$,
+  'an attachment cannot point at another item''s journal entry');
+update public.attachments set is_cover = true where id = '40000000-0000-0000-0000-0000000000a2';
+select pg_temp.check_permission((select is_cover from public.attachments where id = '40000000-0000-0000-0000-0000000000a2'),
+  'editor can set a journal image cover');
+select pg_temp.denied($q$update public.attachments set path = 'i/10000000-0000-0000-0000-0000000000c3/c2'
+  where id = '40000000-0000-0000-0000-0000000000a1'$q$, 'attachment paths cannot be edited');
+delete from public.attachments where id = '40000000-0000-0000-0000-0000000000b1';
+select pg_temp.check_permission(exists (select from public.attachments where id = '40000000-0000-0000-0000-0000000000b1'),
+  'viewer cannot delete attachments');
+delete from public.attachments where id = '40000000-0000-0000-0000-0000000000a1';
+select pg_temp.check_permission(not exists (select from public.attachments where id = '40000000-0000-0000-0000-0000000000a1'),
+  'editor can delete attachments');
+insert into storage.objects (bucket_id, name) values ('attachments', 'i/10000000-0000-0000-0000-0000000000a1/new');
+insert into storage.objects (bucket_id, name) values ('attachments', 'c/a0000000-0000-0000-0000-000000000001/new');
+select pg_temp.denied($q$insert into storage.objects (bucket_id, name)
+  values ('attachments', 'i/10000000-0000-0000-0000-0000000000b2/x')$q$, 'viewer cannot upload attachment files');
+select pg_temp.denied($q$insert into storage.objects (bucket_id, name)
+  values ('attachments', 'c/c0000000-0000-0000-0000-000000000003/x')$q$, 'member cannot upload into an ungranted category');
+select pg_temp.denied($q$insert into storage.objects (bucket_id, name)
+  values ('attachments', 'i/not-a-uuid/x')$q$, 'malformed attachment paths are refused');
+select pg_temp.check_permission(exists (select from storage.objects
+  where bucket_id = 'attachments' and name = 'i/10000000-0000-0000-0000-0000000000b2/b'), 'viewer can read attachment files');
+select pg_temp.check_permission(not exists (select from storage.objects
+  where bucket_id = 'attachments' and name like 'i/10000000-0000-0000-0000-0000000000c3/%'),
+  'member cannot read attachment files in an ungranted category');
+
 select pg_temp.denied($q$insert into public.blog_posts (slug, title, body) values ('member', 'Member', 'Body')$q$,
   'non-owner cannot create posts');
 select pg_temp.denied($q$insert into public.categories (name, position) values ('New', 9)$q$,
