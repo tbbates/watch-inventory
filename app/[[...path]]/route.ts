@@ -16,7 +16,7 @@ import { itemValuationPost } from '../../lib/valuations.ts';
 import { itemServicePost } from '../../lib/service.ts';
 import { remindersGet } from '../../lib/reminders.ts';
 import { itemAccuracyPost, itemWearPost, rotationGet } from '../../lib/wear.ts';
-import { issuePage } from '../../lib/views.ts';
+import { homePage, issuePage, privacyPage } from '../../lib/views.ts';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,8 +54,9 @@ export async function GET(request: Request) {
     if (section === 'icon' && uuid(p1)) return await iconGet(db, member, p1);
 
     if (section === 'oauth' && p1 === 'consent' && !p2) return await consentGet(db, member, url);
+    if (section === 'privacy' && !p1) return html(privacyPage(member));
     if (!member) {
-      if (!section) return redirect('/sign-in');
+      if (!section) return html(homePage());
       throw new HttpError(401, 'Sign in with an account that has collection access.');
     }
     if (!section) return await chooser(db, member);

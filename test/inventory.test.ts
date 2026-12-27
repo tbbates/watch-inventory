@@ -350,11 +350,10 @@ test('report page: cover, one section per item, escaped, photos and receipts, pr
   assert.match(reportPage({ title: 'T', generated: 'd', email: 'e', totals: [], items: [] }, owner), /No items to report/);
 });
 
-test('report links on collection, category and item pages', async () => {
-  const { categoryGrid, itemList, itemDetail } = await import('../lib/views.ts');
+test('report links on category and item pages', async () => {
+  const { itemList, itemDetail } = await import('../lib/views.ts');
   const cat = { id: 'A', name: 'W', icon_path: null, icon_title: null, hide_name: false, position: 0 };
   const item = { id: 'i', category_id: 'A', title: 'T', created_at: '' };
-  assert.match(categoryGrid(member, [cat]), /href="\/report"/);
   assert.match(itemList(member, cat, [], [item], [], [], new URLSearchParams(), 1, 1, 24), /href="\/c\/A\/report"/);
   assert.match(itemDetail(cat, [], item, [], [], [], [], member), /href="\/c\/A\/i\/report"/);
 });
@@ -738,4 +737,43 @@ test('item photos: camera input, thumbnails in grid and gallery', async () => {
   assert.match(detail, /<img src="\/media\/item\/p2"/, 'no thumbnail: original');
   const list = itemList(member, cat, [], [item], [], [withThumb], new URLSearchParams(), 1, 1, 50);
   assert.match(list, /src="\/media\/item\/p1\?thumb"/);
+});
+
+test('fonts are self-hosted and every page links Privacy', async () => {
+  const { page } = await import('../lib/views.ts');
+  const html = page('T', '');
+  assert.doesNotMatch(html, /fonts\.googleapis|fonts\.gstatic/);
+  assert.match(html, /<footer class="site-footer">[\s\S]*<a href="\/privacy">Privacy<\/a>/);
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync('public/site.css', 'utf8');
+  const urls = [...css.matchAll(/url\("(\/fonts\/[^"]+\.woff2)"\)/g)].map((m) => m[1]);
+  assert.equal(urls.length, 2);
+  for (const u of urls) assert.ok(readFileSync(`public${u}`).length > 1000, u);
+  assert.match(readFileSync('public/fonts/OFL.txt', 'utf8'), /SIL OPEN FONT LICENSE/);
+});
+
+test('public home page pitches the app without member links', async () => {
+  const { homePage } = await import('../lib/views.ts');
+  const html = homePage();
+  assert.match(html, /Know what you own, what it's worth, and when it needs care\./);
+  assert.match(html, /href="\/sign-in"[\s\S]*href="\/blog"/);
+  assert.doesNotMatch(html, /href="\/rotation"|href="\/sharing"|Sign out/);
+});
+
+test('privacy page names the services, cookies and contact', async () => {
+  const { privacyPage } = await import('../lib/views.ts');
+  const html = privacyPage();
+  for (const s of ['Supabase', 'Vercel', 'Proton', 'utterances', 'safe@zeitsafe.com', 'Cookies'])
+    assert.ok(html.includes(s), s);
+  assert.match(html, /href="mailto:safe@zeitsafe.com"/);
+  assert.doesNotMatch(html, /Google Fonts|analytics provider/);
+});
+
+test('collection insurance report lives under Settings', async () => {
+  const { page, categoryGrid } = await import('../lib/views.ts');
+  assert.match(page('T', '', member), /<summary>Settings<\/summary>[\s\S]*<a href="\/report">Insurance report<\/a>[\s\S]*<\/details>/);
+  assert.match(page('T', '', member, true), /<details class="settings" open>/);
+  assert.doesNotMatch(categoryGrid(member, []), /href="\/report"/);
+  const ownerMember = { ...member, role: 'owner' } as typeof member;
+  assert.doesNotMatch(categoryGrid(ownerMember, []), /Manage categories/);
 });

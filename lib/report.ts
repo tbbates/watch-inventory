@@ -51,5 +51,5 @@ export async function reportGet(db: Database, member: Member, categoryId?: strin
     title: `Insurance report: ${scope}`, generated: dateLabel(new Date().toISOString()), email: member.email,
     totals: purchaseTotals(allFields, values), items: reportItems,
     values: valueTotals(reportItems.map((r) => r.item.id), purchasePrices(allFields, values), currentPrices(current)),
-  }, member));
+  }, member, !categoryId && !itemId));
 }

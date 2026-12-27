@@ -21,8 +21,6 @@ export function page(title: string, content: string, member?: Member | null, set
 <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true}'>
 <title>${e(title)} | Zeit Safe</title><link rel="icon" type="image/png" href="/favicon.png">
 <link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#efece3">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="/site.css"><script defer src="/htmx.js"></script><script defer src="/site.js"></script>
 <script>try { if (localStorage.getItem('sidebar') === 'collapsed') document.documentElement.classList.add('sidebar-collapsed'); } catch {}</script></head>
 <body><a href="#main" class="skip-link">Skip to content</a><header class="site-header">
@@ -33,10 +31,52 @@ ${member ? '<form class="site-search" action="/search" role="search"><input type
 <div class="shell"><aside id="sidebar" class="sidebar"><nav aria-label="Main navigation">
 ${member ? '<a href="/">Collection</a><a href="/rotation">Rotation</a>' : ''}<a href="/blog">Blog</a>
 ${member?.role === 'owner' ? '<a href="/categories">Categories</a>' : ''}
-${member ? `<details class="settings"${settingsOpen ? ' open' : ''}><summary>Settings</summary><a href="/tags">Tags</a>
+${member ? `<details class="settings"${settingsOpen ? ' open' : ''}><summary>Settings</summary><a href="/report">Insurance report</a><a href="/tags">Tags</a>
 ${member.role === 'owner' ? '<a href="/sharing">Sharing</a>' : ''}<a href="/mfa">Two-factor</a>
 <form action="/auth/sign-out" method="post"><button>Sign out</button></form></details>` : '<a href="/sign-in">Sign in</a>'}
-</nav></aside><main id="main" class="container">${content}</main></div></body></html>`;
+</nav></aside><main id="main" class="container">${content}<footer class="site-footer"><a href="/privacy">Privacy</a></footer></main></div></body></html>`;
+}
+
+export function homePage() {
+  return page('Know your collection', `<section class="home">
+  <h1>Zeit Safe</h1><p class="home-tagline">Know what you own, what it's worth, and when it needs care.</p>
+  <p>A private record of a watch collection and other valuables: photos, papers, receipts and history, kept in one place.</p>
+  <div class="inline-actions"><a class="button" href="/sign-in">Sign in</a><a class="button secondary" href="/blog">Read the blog</a></div>
+  <ul class="home-features">
+    <li><h2>Ready for the insurer</h2><p>One click prints a report of each item or the whole collection, with photos, serials, receipts and current value.</p></li>
+    <li><h2>Value and care</h2><p>Track what each piece is worth over time, its service history, wear and accuracy, with email reminders when service is due.</p></li>
+    <li><h2>Shared on your terms</h2><p>Invite family or a partner to view or edit only the categories you choose.</p></li>
+    <li><h2>Locked down</h2><p>Two-factor sign-in, invitation-only accounts and a full backup you can download and restore.</p></li>
+  </ul></section>`);
+}
+
+const contact = 'safe@zeitsafe.com';
+
+export function privacyPage(member?: Member | null) {
+  return page('Privacy', `<article class="privacy"><h1>Privacy</h1>
+  <p>Zeit Safe is a private collection app. Accounts are by invitation only. Nothing here is sold or used for advertising.</p>
+  <h2>What is stored</h2>
+  <p>Your email address and sign-in details, and the collection itself: items, fields, photos, files and links, journal entries, values,
+  service records, wear and accuracy logs, tags and blog posts.</p>
+  <h2>Who can see it</h2>
+  <ul><li>The collection owner sees everything.</li>
+  <li>Invited members see only the categories they are given, as a viewer or an editor.</li>
+  <li>Apps the owner connects (eg: Claude through the Zeit Safe connector) can read the collection and add journal entries,
+  tags and links. They cannot delete anything.</li>
+  <li>Blog posts are public once published.</li></ul>
+  <h2>Services that handle it</h2>
+  <ul><li><strong>Supabase</strong> stores the database and files and handles sign-in.</li>
+  <li><strong>Vercel</strong> hosts the site and keeps short-lived request logs.</li>
+  <li><strong>Proton Mail</strong> sends service reminder emails.</li>
+  <li><strong>GitHub</strong>, through utterances, loads blog comments only when you open a post's discussion.</li></ul>
+  <p>Fonts and scripts are served from this site, so no other service sees your visit.</p>
+  <h2>Cookies</h2>
+  <p>One sign-in session cookie, and a browser setting that remembers whether the sidebar is collapsed. No tracking or analytics.</p>
+  <h2>Your data</h2>
+  <p>The owner can download a full backup of the collection at any time, and delete items, files or the whole collection.
+  Members can ask the owner to remove their access or their account.</p>
+  <h2>Contact</h2>
+  <p>Questions or requests: <a href="mailto:${contact}">${contact}</a>.</p></article>`, member);
 }
 
 export function notice(message: string, error = false) {
@@ -121,9 +161,7 @@ function dueSection(rows: DueRow[], alerts: AccuracyAlert[] = []) {
 }
 
 export function categoryGrid(member: Member, categories: Category[], totals?: CollectionTotals, due: DueRow[] = [], alerts: AccuracyAlert[] = []) {
-  return `<div class="page-heading"><h1>My Collection</h1>
-  <div class="inline-actions"><a class="button secondary" href="/report">Insurance report</a>
-  ${member.role === 'owner' ? '<a class="button secondary" href="/categories">Manage categories</a>' : ''}</div></div>
+  return `<div class="page-heading"><h1>My Collection</h1></div>
   ${categories.length ? `<div class="category-grid">${categories.map((c) => {
     const iconOnly = c.hide_name && c.icon_path;
     return `<a class="category-card" href="/c/${c.id}"${iconOnly ? ` aria-label="${e(c.name)}"` : ''}>
@@ -755,7 +793,7 @@ function reportItem({ item, category, details, photos, documents }: ReportItem) 
   </section>`;
 }
 
-export function reportPage(report: Report, member: Member) {
+export function reportPage(report: Report, member: Member, settingsOpen = false) {
   const count = `${report.items.length} ${report.items.length === 1 ? 'item' : 'items'}`;
   return page(report.title, `<div class="report">
     <div class="page-heading no-print"><p class="muted">Use your browser's print dialog and choose Save as PDF.</p>
@@ -767,5 +805,5 @@ export function reportPage(report: Report, member: Member) {
       ${(report.values?.rows ?? []).map((r) => `<div><dt>Current value (${e(r.currency)})</dt><dd>${e(money(r.value, r.currency))}</dd></div>`).join('')}</dl>
       ${report.values && valueNotes(report.values) ? `<p class="muted">${e(valueNotes(report.values))}.</p>` : ''}</section>
     ${report.items.length ? report.items.map(reportItem).join('') : '<p class="muted">No items to report.</p>'}
-  </div>`, member);
+  </div>`, member, settingsOpen);
 }
