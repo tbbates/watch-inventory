@@ -13,6 +13,7 @@ const fixtures: Record<string, Record<string, unknown>[]> = {
   item_tags: [{ item_id: item, tag_id: 't1' }],
   item_photos: [{ id: 'p1', item_id: item, path: `${item}/bbbbbbbb-0000-0000-0000-000000000001.jpg`, filename: 'a.jpg', is_cover: true }],
   journal_entries: [{ id: 'e1', item_id: item, body: 'Serviced' }],
+  journal_sources: [{ id: 's1', entry_id: 'e1', item_id: item, kind: 'plaud', ref: 'f_1' }],
   attachments: [
     { id: 'x1', item_id: item, entry_id: 'e1', path: `i/${item}/cccccccc-0000-0000-0000-000000000001`, filename: 'wrist.jpg', is_cover: true },
     { id: 'x2', category_id: cat, url: 'https://example.test/manual', label: 'Manual' },
@@ -57,6 +58,7 @@ test('export ZIP holds every table and stored file, and backupObjects finds them
   assert.deepEqual(manifest.invite_categories, fixtures.invite_categories);
   assert.deepEqual(manifest.photos, fixtures.item_photos);
   assert.deepEqual(manifest.tags, fixtures.tags);
+  assert.deepEqual(manifest.journal_sources, fixtures.journal_sources);
   assert.deepEqual(manifest.item_tags, fixtures.item_tags);
 
   const types = JSON.parse(strFromU8(files['storage.json']));

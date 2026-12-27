@@ -40,6 +40,7 @@ returns jsonb language sql as $$
     'item_tags', (select coalesce(jsonb_agg(to_jsonb(t) order by item_id, tag_id), '[]') from public.item_tags t),
     'photos', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.item_photos t),
     'journal', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.journal_entries t),
+    'journal_sources', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.journal_sources t),
     'attachments', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.attachments t),
     'blog_posts', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.blog_posts t),
     'members', (select coalesce(jsonb_agg(to_jsonb(t) order by user_id), '[]') from public.members t),
@@ -74,6 +75,9 @@ insert into public.item_photos (id, item_id, path, filename, is_cover) values
 insert into public.journal_entries (id, item_id, author_id, author_email, body, created_at) values
   ('30000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1',
    '00000000-0000-0000-0000-000000000002', 'member@example.test', 'Member entry', '2026-02-03T04:05:06Z');
+insert into public.journal_sources (id, entry_id, item_id, kind, ref, recorded_at, title, created_by) values
+  ('70000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1',
+   'plaud', 'f_1', '2026-02-03T04:05:06Z', 'Bench', '00000000-0000-0000-0000-000000000002');
 insert into public.attachments (id, item_id, entry_id, path, filename, is_cover) values
   ('40000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1', '30000000-0000-0000-0000-000000000001',
    'i/10000000-0000-0000-0000-0000000000a1/cccccccc-0000-0000-0000-000000000001', 'wrist.jpg', true);
@@ -119,6 +123,7 @@ select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.te
 
 create temp table dry as select public.restore_collection((select manifest from backup), false) as r;
 select pg_temp.check((select r ->> 'applied' from dry) = 'false', 'dry run reports not applied');
+select pg_temp.check((select (r ->> 'journal_sources')::int = 1 from dry), 'dry run counts journal sources');
 select pg_temp.check((select (r ->> 'tags')::int = 1 and (r ->> 'item_tags')::int = 1 from dry), 'dry run counts tags');
 select pg_temp.check((select (r ->> 'items')::int = 1 and (r ->> 'attachments')::int = 2 and (r ->> 'journal')::int = 1
   and (r ->> 'grants_restored')::int = 1 and (r ->> 'grants_as_invites')::int = 1 from dry), 'dry run counts');

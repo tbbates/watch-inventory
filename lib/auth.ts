@@ -1,19 +1,19 @@
 import type { EmailOtpType } from '@supabase/supabase-js';
 import { currentMember, database, homeUrl, html, HttpError, redirect } from './http.ts';
 import type { Database } from './http.ts';
-import { InputError, mfaState, uuid, value } from './model.ts';
+import { InputError, mfaState, safeNext, uuid, value } from './model.ts';
 import { authPage, mfaChallenge, mfaEnroll, mfaSettings, page } from './views.ts';
 
 const forms = new Set(['/sign-in', '/accept-invite', '/forgot-password', '/new-password']);
 
-function formRedirect(path: string, message: string) {
-  return redirect(`${path}?${new URLSearchParams({ message })}`);
+function formRedirect(path: string, message: string, next = '') {
+  return redirect(`${path}?${new URLSearchParams(next ? { message, next } : { message })}`);
 }
 
-async function claimAccess(db: Awaited<ReturnType<typeof database>>) {
+async function claimAccess(db: Awaited<ReturnType<typeof database>>, next = '') {
   const { data: role, error } = await db.rpc('claim_collection_invite');
   if (error) throw new HttpError(503, 'Collection access could not be checked. Try signing in again.');
-  return redirect(role ? '/' : '/access-pending');
+  return redirect(role ? next || '/' : '/access-pending');
 }
 
 const qrPrefix = 'data:image/svg+xml;utf-8,';
@@ -25,13 +25,13 @@ async function authenticators(db: Database) {
 }
 
 // Unverified factors are left over from an abandoned setup; clear them, then start a new one.
-async function enrollPage(db: Database, count: number, message = '') {
+async function enrollPage(db: Database, count: number, message = '', next = '') {
   const { totp } = await authenticators(db);
   for (const f of totp.filter((f) => f.status !== 'verified')) await db.auth.mfa.unenroll({ factorId: f.id });
   const { data, error } = await db.auth.mfa.enroll({ factorType: 'totp', friendlyName: `Authenticator ${count + 1}` });
   if (error || !data) throw new HttpError(503, 'Two-factor setup is unavailable. Try again later.');
   const svg = data.totp.qr_code.startsWith(qrPrefix) ? data.totp.qr_code.slice(qrPrefix.length) : '';
-  return html(mfaEnroll(data.id, qrPrefix + encodeURIComponent(svg), data.totp.secret, count === 0, message));
+  return html(mfaEnroll(data.id, qrPrefix + encodeURIComponent(svg), data.totp.secret, count === 0, message, next));
 }
 
 // GET /mfa: challenge, forced or optional setup, or the list of authenticators.
@@ -43,8 +43,9 @@ async function mfaGet(url: URL) {
   const message = url.searchParams.get('message')?.slice(0, 240) || '';
   const level = (await db.auth.mfa.getAuthenticatorAssuranceLevel()).data?.currentLevel;
   const state = mfaState(member?.role, verified.length > 0, level);
-  if (state === 'challenge') return html(mfaChallenge(verified, message, url.searchParams.get('then') === 'password'));
-  if (state === 'enroll' || url.searchParams.has('add')) return enrollPage(db, verified.length, message);
+  const next = safeNext(url.searchParams.get('next'));
+  if (state === 'challenge') return html(mfaChallenge(verified, message, url.searchParams.get('then') === 'password', next));
+  if (state === 'enroll' || url.searchParams.has('add')) return enrollPage(db, verified.length, message, next);
   return html(mfaSettings(member, verified, message));
 }
 
@@ -56,14 +57,15 @@ async function mfaPost(path: string, form: FormData) {
     const code = value(form, 'code', 10).replace(/\s/g, '');
     const { error } = /^\d{6}$/.test(code) ? await db.auth.mfa.challengeAndVerify({ factorId, code }) : { error: true };
     const then = value(form, 'then', 10) === 'password' ? 'password' : '';
-    if (!error) return redirect(then ? '/new-password' : '/');
+    const next = safeNext(value(form, 'next', 2000));
+    if (!error) return redirect(then ? '/new-password' : next || '/');
     const message = 'That code did not match. Check the time on your phone and try the newest code.';
     const { verified } = await authenticators(db);
     if (verified.some((f) => f.id === factorId)) {
-      return redirect(`/mfa?${new URLSearchParams(then ? { message, then } : { message })}`);
+      return redirect(`/mfa?${new URLSearchParams(then ? { message, then } : next ? { message, next } : { message })}`);
     }
     // A failed setup: start again with a new code to scan.
-    return enrollPage(db, verified.length, message + ' Scan this new code; the previous one no longer works.');
+    return enrollPage(db, verified.length, message + ' Scan this new code; the previous one no longer works.', next);
   }
   if (path === '/auth/mfa/remove') {
     const member = await currentMember(db);
@@ -94,7 +96,8 @@ export async function authGet(request: Request, url: URL) {
       const level = (await db.auth.mfa.getAuthenticatorAssuranceLevel()).data?.currentLevel;
       if (verified.length && level !== 'aal2') return redirect('/mfa?then=password');
     }
-    return html(authPage(url.pathname, url.searchParams.get('message')?.slice(0, 240) || '', url.searchParams.get('email')?.slice(0, 254) || ''));
+    return html(authPage(url.pathname, url.searchParams.get('message')?.slice(0, 240) || '', url.searchParams.get('email')?.slice(0, 254) || '',
+      safeNext(url.searchParams.get('next'))));
   }
   if (url.pathname !== '/auth/confirm') return null;
   const db = await database();
@@ -120,9 +123,10 @@ export async function authPost(request: Request, path: string, form: FormData) {
 
   switch (path) {
     case '/auth/sign-in': {
+      const next = safeNext(value(form, 'next', 2000));
       const { error } = await db.auth.signInWithPassword({ email, password });
-      if (error) return formRedirect('/sign-in', 'Sign-in failed. Check your email and password.');
-      return claimAccess(db);
+      if (error) return formRedirect('/sign-in', 'Sign-in failed. Check your email and password.', next);
+      return claimAccess(db, next);
     }
     case '/auth/sign-out': {
       await db.auth.signOut({ scope: 'local' });

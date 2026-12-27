@@ -257,3 +257,38 @@ test('search page: groups by kind, links each hit, keeps only <mark> from snippe
   assert.match(page('x', '', member), /<form class="site-search" action="\/search" role="search">/);
   assert.doesNotMatch(page('x', ''), /site-search/);
 });
+
+test('safeNext keeps same-origin paths only', async () => {
+  const { safeNext } = await import('../lib/model.ts');
+  assert.equal(safeNext('/oauth/consent?authorization_id=a-1'), '/oauth/consent?authorization_id=a-1');
+  for (const bad of ['//evil.test', '/\\evil.test', 'https://evil.test', 'javascript:alert(1)', '/a b', '/x\\y', '', null, 3, '/' + 'a'.repeat(2001)]) {
+    assert.equal(safeNext(bad), '', String(bad));
+  }
+});
+
+test('sign-in and two-factor forms carry next', async () => {
+  const { authPage, mfaChallenge, mfaEnroll } = await import('../lib/views.ts');
+  const next = '/oauth/consent?authorization_id=a&x="';
+  const hidden = /<input type="hidden" name="next" value="\/oauth\/consent\?authorization_id=a&amp;x=&quot;">/;
+  assert.match(authPage('/sign-in', '', '', next), hidden);
+  assert.doesNotMatch(authPage('/sign-in', '', ''), /name="next"/);
+  assert.match(mfaChallenge([{ id: 'f', created_at: '' }], '', false, next), hidden);
+  assert.match(mfaEnroll('f', 'data:', 'S', true, '', next), hidden);
+});
+
+test('canConnect: owner or an editor somewhere', async () => {
+  const { canConnect } = await import('../lib/model.ts');
+  assert.equal(canConnect(owner), true);
+  assert.equal(canConnect({ ...member, access: { A: 'viewer', B: 'editor' } }), true);
+  assert.equal(canConnect(member), false);
+});
+
+test('consent page names the client, escapes it, and posts both choices', async () => {
+  const { consentPage } = await import('../lib/views.ts');
+  const html = consentPage('auth-1"', { name: '<b>Claude</b>', uri: 'javascript:alert(1)' }, owner);
+  assert.match(html, /&lt;b&gt;Claude&lt;\/b&gt;/);
+  assert.doesNotMatch(html, /javascript:/);
+  assert.match(html, /<form method="post" action="\/oauth\/consent"[\s\S]*name="authorization_id" value="auth-1&quot;"/);
+  assert.match(html, /name="decision" value="approve"[\s\S]*name="decision" value="deny"/);
+  assert.match(html, /can.t delete/i);
+});

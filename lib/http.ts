@@ -1,4 +1,5 @@
 import { createServerClient } from '@supabase/ssr';
+import { createClient } from '@supabase/supabase-js';
 import { mfaState } from './model.ts';
 import type { Member } from './model.ts';
 
@@ -52,6 +53,18 @@ export async function database() {
 }
 
 export type Database = Awaited<ReturnType<typeof database>>;
+
+// For the MCP route: a client that acts as the bearer of an OAuth access token, so RLS
+// sees the same user. No cookies, no session storage, no refresh.
+export function databaseForToken(token: string) {
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key) throw new HttpError(503, 'This installation is waiting for its Supabase configuration.');
+  return createClient(url, key, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  }) as unknown as Database;
+}
 
 export async function currentMember(db: Database): Promise<Member | null> {
   const { data: { user } } = await db.auth.getUser();

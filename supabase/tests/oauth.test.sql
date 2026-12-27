@@ -1,0 +1,199 @@
+-- OAuth (MCP) tokens: journal writes and tags only, no deletes, owner rights only
+-- for a client approved from a two-factor session. Rolled back.
+begin;
+
+create function pg_temp.check(passed boolean, description text)
+returns void language plpgsql as $$
+begin
+  if passed is distinct from true then
+    raise exception 'OAuth test failed: %', description;
+  end if;
+end;
+$$;
+
+create function pg_temp.fails(statement text, description text)
+returns void language plpgsql as $$
+begin
+  execute statement;
+  raise exception 'Expected failure: %', description;
+exception when others then
+  if sqlerrm like 'Expected failure:%' then raise; end if;
+end;
+$$;
+
+-- Refused by grant (error) or by policy (no rows): the survival checks decide.
+create function pg_temp.attempt(statement text)
+returns void language plpgsql as $$
+begin
+  execute statement;
+exception when insufficient_privilege then null;
+end;
+$$;
+
+-- client is null for a browser session.
+create function pg_temp.sign_in(user_id uuid, email text, client uuid default null, aal text default 'aal1')
+returns void language sql as $$
+  select set_config('request.jwt.claims', (jsonb_build_object('sub', user_id, 'email', email,
+    'role', 'authenticated', 'aal', aal) || case when client is null then '{}'::jsonb
+    else jsonb_build_object('client_id', client) end)::text, true);
+$$;
+
+insert into auth.users (id, email, email_confirmed_at) values
+  ('00000000-0000-0000-0000-000000000001', 'owner@example.test', now()),
+  ('00000000-0000-0000-0000-000000000002', 'member@example.test', now());
+insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at)
+  values (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'Phone', 'totp', 'verified', now(), now());
+insert into auth.oauth_clients (id, client_name, redirect_uris, grant_types, registration_type, client_type, token_endpoint_auth_method)
+  values ('c1000000-0000-0000-0000-000000000001', 'Claude', 'https://claude.example.test/cb', 'authorization_code,refresh_token', 'dynamic', 'public', 'none'),
+         ('c2000000-0000-0000-0000-000000000002', 'Other', 'https://other.example.test/cb', 'authorization_code,refresh_token', 'dynamic', 'public', 'none');
+insert into auth.oauth_consents (id, user_id, client_id, scopes, granted_at) values
+  (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'c1000000-0000-0000-0000-000000000001', 'email', now()),
+  (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'c2000000-0000-0000-0000-000000000002', 'email', now()),
+  (gen_random_uuid(), '00000000-0000-0000-0000-000000000002', 'c1000000-0000-0000-0000-000000000001', 'email', now());
+
+insert into public.members (user_id, email, role) values
+  ('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'owner'),
+  ('00000000-0000-0000-0000-000000000002', 'member@example.test', 'member');
+insert into public.categories (id, name, position) values
+  ('a0000000-0000-0000-0000-000000000001', 'Alpha', 10),
+  ('b0000000-0000-0000-0000-000000000002', 'Beta', 11),
+  ('c0000000-0000-0000-0000-000000000003', 'Gamma', 12);
+insert into public.member_categories (user_id, category_id, role) values
+  ('00000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'editor'),
+  ('00000000-0000-0000-0000-000000000002', 'b0000000-0000-0000-0000-000000000002', 'viewer');
+insert into public.items (id, category_id, title) values
+  ('10000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-000000000001', 'Speedmaster'),
+  ('10000000-0000-0000-0000-0000000000a2', 'a0000000-0000-0000-0000-000000000001', 'Submariner'),
+  ('10000000-0000-0000-0000-0000000000b2', 'b0000000-0000-0000-0000-000000000002', 'Tank'),
+  ('10000000-0000-0000-0000-0000000000c3', 'c0000000-0000-0000-0000-000000000003', 'Hidden');
+insert into public.category_fields (id, category_id, label, field_type, position) values
+  ('f0000000-0000-0000-0000-0000000000fa', 'a0000000-0000-0000-0000-000000000001', 'Reference', 'text', 0);
+insert into public.item_photos (id, item_id, path, filename, is_cover) values
+  ('20000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1/one.jpg', 'one.jpg', false);
+insert into public.journal_entries (id, item_id, author_id, author_email, body) values
+  ('30000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001',
+    'owner@example.test', 'Bought it');
+insert into public.tags (id, name, created_by) values
+  ('60000000-0000-0000-0000-0000000000a1', 'serviced', '00000000-0000-0000-0000-000000000001');
+insert into public.item_tags (item_id, tag_id) values
+  ('10000000-0000-0000-0000-0000000000a1', '60000000-0000-0000-0000-0000000000a1');
+insert into public.attachments (id, item_id, url, label) values
+  ('40000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1', 'https://example.test/manual', 'Manual');
+insert into storage.objects (bucket_id, name) values
+  ('watch-photos', '10000000-0000-0000-0000-0000000000a1/one.jpg');
+
+set local role authenticated;
+
+-- Member through Claude: editor on Alpha, viewer on Beta, nothing on Gamma.
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000002', 'member@example.test', 'c1000000-0000-0000-0000-000000000001');
+select pg_temp.check((select count(*) = 3 from public.items), 'member token reads Alpha and Beta only');
+
+create temp table made as select * from public.add_journal_text('10000000-0000-0000-0000-0000000000a1', null,
+  'Regulated today', 'plaud', 'f_rec1', '2026-12-20T09:30:00Z', 'Morning notes');
+select pg_temp.check((select changed from made), 'creates an entry from a recording');
+select pg_temp.check((select created_at = '2026-12-20T09:30:00Z' and author_id = '00000000-0000-0000-0000-000000000002'
+  from public.journal_entries where id = (select entry_id from made)), 'entry dated to the recording, authored by the member');
+select pg_temp.check((select count(*) = 1 from public.journal_sources where ref = 'f_rec1'), 'source recorded');
+select pg_temp.check((select entry_id = (select entry_id from made) and not changed
+  from public.add_journal_text('10000000-0000-0000-0000-0000000000a1', null, 'Again', 'plaud', 'f_rec1', '2026-12-20T09:30:00Z', 'x')),
+  'same recording on the same item returns the first entry');
+select pg_temp.check((select changed from public.add_journal_text('10000000-0000-0000-0000-0000000000a2', null,
+  'Also on the wrist', 'plaud', 'f_rec1', '2026-12-20T09:30:00Z', 'Morning notes')), 'same recording on another watch is a new entry');
+select pg_temp.check((select count(*) = 2 from public.journal_sources where ref = 'f_rec1'), 'one source per watch');
+create temp table nosource as select * from public.add_journal_text('10000000-0000-0000-0000-0000000000a1', null, 'No source');
+select pg_temp.check((select created_at > '2026-12-21' from public.journal_entries where id = (select entry_id from nosource)),
+  'without a source the entry is dated now');
+create temp table dated as select * from public.add_journal_text('10000000-0000-0000-0000-0000000000a1', null, 'Dated',
+  'plaud', 'f_rec2', '2026-12-20T09:30:00Z', null, '2026-11-01');
+select pg_temp.check((select created_at = '2026-11-01' from public.journal_entries where id = (select entry_id from dated)),
+  'explicit entry date wins');
+
+select pg_temp.check((select changed from public.add_journal_text('10000000-0000-0000-0000-0000000000a1',
+  (select entry_id from made), 'Second thought', 'plaud', 'f_rec3')), 'appends to an entry');
+select pg_temp.check((select body = E'Regulated today\n\nSecond thought' from public.journal_entries where id = (select entry_id from made)),
+  'append joins with a blank line');
+select pg_temp.check((select not changed from public.add_journal_text('10000000-0000-0000-0000-0000000000a1',
+  (select entry_id from made), 'Second thought', 'plaud', 'f_rec3')), 'repeat append with the same source changes nothing');
+select pg_temp.fails($q$select public.add_journal_text('10000000-0000-0000-0000-0000000000a1', null, repeat('x', 12001))$q$,
+  'entry over 12,000 characters');
+select pg_temp.fails($q$select public.add_journal_text('10000000-0000-0000-0000-0000000000a1',
+  (select entry_id from made), repeat('x', 11980))$q$, 'append past 12,000 characters');
+select pg_temp.fails($q$select public.add_journal_text('10000000-0000-0000-0000-0000000000a2',
+  (select entry_id from made), 'Wrong item')$q$, 'append to an entry of another item');
+select pg_temp.fails($q$select public.add_journal_text('10000000-0000-0000-0000-0000000000a1', null, '  ')$q$, 'empty text');
+select pg_temp.fails($q$select public.add_journal_text('10000000-0000-0000-0000-0000000000b2', null, 'Viewer')$q$, 'viewer category');
+select pg_temp.fails($q$select public.add_journal_text('10000000-0000-0000-0000-0000000000c3', null, 'Hidden')$q$, 'hidden category');
+select pg_temp.fails($q$insert into public.journal_sources (entry_id, item_id, kind, ref)
+  values ('30000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a2', 'plaud', 'f_x')$q$,
+  'source pointing at an entry of another item');
+
+-- Tags and links may be added.
+select pg_temp.check((select count(*) = 1 from public.add_item_tags('10000000-0000-0000-0000-0000000000a1', array['from-claude'])),
+  'member token adds tags');
+insert into public.attachments (item_id, url, label) values ('10000000-0000-0000-0000-0000000000a1', 'https://example.test/x', 'X');
+
+-- No deletes anywhere, no edits outside the journal.
+select pg_temp.attempt(format('delete from %s where true', t)) from unnest(array['public.journal_entries',
+  'public.journal_sources', 'public.item_tags', 'public.attachments', 'public.items', 'storage.objects']) t;
+select pg_temp.attempt($q$update public.items set title = 'Renamed' where true$q$);
+select pg_temp.fails($q$insert into public.items (category_id, title) values ('a0000000-0000-0000-0000-000000000001', 'New')$q$, 'create item');
+select pg_temp.fails($q$insert into public.item_values (item_id, field_id, value_text)
+  values ('10000000-0000-0000-0000-0000000000a1', 'f0000000-0000-0000-0000-0000000000fa', 'x')$q$, 'item values');
+select pg_temp.fails($q$select public.set_item_cover('20000000-0000-0000-0000-0000000000a1')$q$, 'set cover');
+select pg_temp.fails($q$select public.merge_tags('60000000-0000-0000-0000-0000000000a1', (select id from public.tags where name = 'from-claude'))$q$, 'merge tags');
+
+reset role;
+select pg_temp.check((select count(*) = 5 from public.journal_entries), 'journal entries survive');
+select pg_temp.check((select count(*) = 4 from public.journal_sources), 'sources survive');
+select pg_temp.check((select count(*) = 2 from public.item_tags), 'item tags survive');
+select pg_temp.check((select count(*) = 2 from public.attachments), 'attachments survive');
+select pg_temp.check((select count(*) = 4 from public.items where title <> 'Renamed'), 'items survive unrenamed');
+select pg_temp.check((select count(*) = 1 from storage.objects where bucket_id = 'watch-photos'), 'storage objects survive');
+set local role authenticated;
+
+-- Owner through Claude: no owner rights until the client is approved at aal2.
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'c1000000-0000-0000-0000-000000000001');
+select pg_temp.check(watch_inventory_private.is_owner() is false, 'unapproved client gives no owner rights');
+select pg_temp.check(public.has_owner_rights() is false, 'has_owner_rights agrees');
+select pg_temp.check(not exists (select from public.items), 'unapproved owner token sees nothing');
+select pg_temp.fails($q$select public.record_oauth_approval('c1000000-0000-0000-0000-000000000001')$q$, 'OAuth token approves itself');
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test');
+select pg_temp.fails($q$select public.record_oauth_approval('c1000000-0000-0000-0000-000000000001')$q$, 'approval at aal1');
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test', null, 'aal2');
+select pg_temp.fails($q$select public.record_oauth_approval('c9000000-0000-0000-0000-000000000009')$q$, 'approval of an unknown client');
+select public.record_oauth_approval('c1000000-0000-0000-0000-000000000001');
+select public.record_oauth_approval('c1000000-0000-0000-0000-000000000001');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'c1000000-0000-0000-0000-000000000001');
+select pg_temp.check(watch_inventory_private.is_owner(), 'approved client gives owner rights');
+select pg_temp.check(public.has_owner_rights(), 'has_owner_rights agrees after approval');
+select pg_temp.check((select count(*) = 4 from public.items), 'approved owner token reads every category');
+select pg_temp.check((select changed from public.add_journal_text('10000000-0000-0000-0000-0000000000c3', null, 'Owner note')),
+  'approved owner token writes the journal');
+select pg_temp.attempt('delete from public.categories where true');
+select pg_temp.fails($q$insert into public.categories (name, position) values ('New', 9)$q$, 'owner token creates category');
+select pg_temp.attempt($q$update public.tags set name = 'renamed' where true$q$);
+select pg_temp.fails($q$select public.restore_collection('{"version":2}', false)$q$, 'owner token restores');
+select pg_temp.check((select count(*) = 3 from public.categories where name in ('Alpha', 'Beta', 'Gamma')), 'categories survive');
+select pg_temp.check(not exists (select from public.tags where name = 'renamed'), 'tag not renamed');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'c2000000-0000-0000-0000-000000000002');
+select pg_temp.check(watch_inventory_private.is_owner() is false, 'another client is not approved');
+
+-- Revoking consent in Supabase ends owner rights.
+reset role;
+update auth.oauth_consents set revoked_at = now() where client_id = 'c1000000-0000-0000-0000-000000000001'
+  and user_id = '00000000-0000-0000-0000-000000000001';
+set local role authenticated;
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'c1000000-0000-0000-0000-000000000001');
+select pg_temp.check(watch_inventory_private.is_owner() is false, 'revoked consent ends owner rights');
+
+-- Browser sessions keep deletes.
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test', null, 'aal2');
+delete from public.item_tags where tag_id = '60000000-0000-0000-0000-0000000000a1';
+select pg_temp.check(not exists (select from public.item_tags where tag_id = '60000000-0000-0000-0000-0000000000a1'),
+  'owner browser session still deletes');
+
+select '1..1' as tap
+union all select 'ok 1 - Zeit Safe OAuth tokens';
+rollback;
