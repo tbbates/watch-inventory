@@ -189,3 +189,27 @@ test('collection defaults to gallery view; table only when asked', async () => {
   assert.doesNotMatch(list(''), /<table/);
   assert.match(list('view=table'), /<table/);
 });
+
+test('mfaState: owner must enrol; anyone with an authenticator must use it', async () => {
+  const { mfaState } = await import('../lib/model.ts');
+  assert.equal(mfaState('owner', false, 'aal1'), 'enroll');
+  assert.equal(mfaState('member', false, 'aal1'), 'ok');
+  assert.equal(mfaState(undefined, false, null), 'ok');
+  for (const role of ['owner', 'member'] as const) {
+    assert.equal(mfaState(role, true, 'aal1'), 'challenge');
+    assert.equal(mfaState(role, true, null), 'challenge');
+    assert.equal(mfaState(role, true, 'aal2'), 'ok');
+  }
+});
+
+test('two-factor pages escape values and keep the password return', async () => {
+  const { mfaEnroll, mfaChallenge, mfaSettings } = await import('../lib/views.ts');
+  const enroll = mfaEnroll('f"1', 'data:image/svg+xml;utf-8,%3Csvg%3E', 'ABC<2', true, '');
+  assert.match(enroll, /value="f&quot;1"/);
+  assert.match(enroll, /ABC&lt;2/);
+  assert.match(enroll, /action="\/auth\/sign-out"/);
+  const factors = [{ id: 'a', friendly_name: '<b>Phone</b>', created_at: '2026-01-01T00:00:00Z' }];
+  assert.match(mfaChallenge(factors, '', true), /name="then" value="password"/);
+  assert.doesNotMatch(mfaChallenge(factors, ''), /name="then"/);
+  assert.match(mfaSettings(owner, factors, ''), /&lt;b&gt;Phone&lt;\/b&gt;[\s\S]*always needs at least one/);
+});

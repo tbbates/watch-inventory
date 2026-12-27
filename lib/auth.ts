@@ -1,7 +1,8 @@
 import type { EmailOtpType } from '@supabase/supabase-js';
-import { database, homeUrl, html, HttpError, redirect } from './http.ts';
-import { InputError, value } from './model.ts';
-import { authPage, page } from './views.ts';
+import { currentMember, database, homeUrl, html, HttpError, redirect } from './http.ts';
+import type { Database } from './http.ts';
+import { InputError, mfaState, uuid, value } from './model.ts';
+import { authPage, mfaChallenge, mfaEnroll, mfaSettings, page } from './views.ts';
 
 const forms = new Set(['/sign-in', '/accept-invite', '/forgot-password', '/new-password']);
 
@@ -15,7 +16,70 @@ async function claimAccess(db: Awaited<ReturnType<typeof database>>) {
   return redirect(role ? '/' : '/access-pending');
 }
 
+const qrPrefix = 'data:image/svg+xml;utf-8,';
+
+async function authenticators(db: Database) {
+  const { data: { user } } = await db.auth.getUser();
+  const totp = (user?.factors ?? []).filter((f) => f.factor_type === 'totp');
+  return { user, totp, verified: totp.filter((f) => f.status === 'verified') };
+}
+
+// Unverified factors are left over from an abandoned setup; clear them, then start a new one.
+async function enrollPage(db: Database, count: number, message = '') {
+  const { totp } = await authenticators(db);
+  for (const f of totp.filter((f) => f.status !== 'verified')) await db.auth.mfa.unenroll({ factorId: f.id });
+  const { data, error } = await db.auth.mfa.enroll({ factorType: 'totp', friendlyName: `Authenticator ${count + 1}` });
+  if (error || !data) throw new HttpError(503, 'Two-factor setup is unavailable. Try again later.');
+  const svg = data.totp.qr_code.startsWith(qrPrefix) ? data.totp.qr_code.slice(qrPrefix.length) : '';
+  return html(mfaEnroll(data.id, qrPrefix + encodeURIComponent(svg), data.totp.secret, count === 0, message));
+}
+
+// GET /mfa: challenge, forced or optional setup, or the list of authenticators.
+async function mfaGet(url: URL) {
+  const db = await database();
+  const { user, verified } = await authenticators(db);
+  if (!user) return redirect('/sign-in');
+  const member = await currentMember(db);
+  const message = url.searchParams.get('message')?.slice(0, 240) || '';
+  const level = (await db.auth.mfa.getAuthenticatorAssuranceLevel()).data?.currentLevel;
+  const state = mfaState(member?.role, verified.length > 0, level);
+  if (state === 'challenge') return html(mfaChallenge(verified, message, url.searchParams.get('then') === 'password'));
+  if (state === 'enroll' || url.searchParams.has('add')) return enrollPage(db, verified.length, message);
+  return html(mfaSettings(member, verified, message));
+}
+
+async function mfaPost(path: string, form: FormData) {
+  const db = await database();
+  const factorId = value(form, 'factor', 36);
+  if (!uuid(factorId)) throw new InputError('Choose an authenticator.');
+  if (path === '/auth/mfa/verify') {
+    const code = value(form, 'code', 10).replace(/\s/g, '');
+    const { error } = /^\d{6}$/.test(code) ? await db.auth.mfa.challengeAndVerify({ factorId, code }) : { error: true };
+    const then = value(form, 'then', 10) === 'password' ? 'password' : '';
+    if (!error) return redirect(then ? '/new-password' : '/');
+    const message = 'That code did not match. Check the time on your phone and try the newest code.';
+    const { verified } = await authenticators(db);
+    if (verified.some((f) => f.id === factorId)) {
+      return redirect(`/mfa?${new URLSearchParams(then ? { message, then } : { message })}`);
+    }
+    // A failed setup: start again with a new code to scan.
+    return enrollPage(db, verified.length, message + ' Scan this new code; the previous one no longer works.');
+  }
+  if (path === '/auth/mfa/remove') {
+    const member = await currentMember(db);
+    const { verified } = await authenticators(db);
+    if (!member || member.mfa !== 'ok') throw new HttpError(401, 'Finish two-factor sign-in, then try again.');
+    if (member.role === 'owner' && verified.length <= 1) {
+      return formRedirect('/mfa', 'The owner must keep at least one authenticator. Add another before removing this one.');
+    }
+    const { error } = await db.auth.mfa.unenroll({ factorId });
+    return formRedirect('/mfa', error ? 'The authenticator could not be removed. Sign in again and retry.' : 'Authenticator removed.');
+  }
+  throw new HttpError(404, 'That action is unavailable.');
+}
+
 export async function authGet(request: Request, url: URL) {
+  if (url.pathname === '/mfa') return mfaGet(url);
   if (url.pathname === '/access-pending') {
     const db = await database();
     if (!(await db.auth.getUser()).data.user) return redirect('/sign-in');
@@ -24,7 +88,11 @@ export async function authGet(request: Request, url: URL) {
   if (forms.has(url.pathname)) {
     if (url.pathname === '/new-password') {
       const db = await database();
-      if (!(await db.auth.getUser()).data.user) return redirect('/forgot-password');
+      const { user, verified } = await authenticators(db);
+      if (!user) return redirect('/forgot-password');
+      // Supabase needs an aal2 session to change the password once an authenticator exists.
+      const level = (await db.auth.mfa.getAuthenticatorAssuranceLevel()).data?.currentLevel;
+      if (verified.length && level !== 'aal2') return redirect('/mfa?then=password');
     }
     return html(authPage(url.pathname, url.searchParams.get('message')?.slice(0, 240) || '', url.searchParams.get('email')?.slice(0, 254) || ''));
   }
@@ -43,6 +111,7 @@ export async function authGet(request: Request, url: URL) {
 }
 
 export async function authPost(request: Request, path: string, form: FormData) {
+  if (path.startsWith('/auth/mfa/')) return mfaPost(path, form);
   const db = await database();
   const email = value(form, 'email', 254).toLowerCase();
   const rawPassword = form.get('password');
@@ -62,6 +131,8 @@ export async function authPost(request: Request, path: string, form: FormData) {
     case '/auth/sign-up': {
       if (password.length < 8) throw new InputError('Use at least eight characters for your password.');
       const { data, error } = await db.auth.signUp({ email, password, options: { emailRedirectTo: redirectTo } });
+      // The database refuses sign-ups without an invitation (require_invite trigger).
+      if (error?.status === 500) return formRedirect('/accept-invite', 'This email has no invitation. Ask the owner to invite it, then sign up with that address.');
       if (error) return formRedirect('/accept-invite', 'Account creation failed. Check your details or try signing in.');
       if (data.session) {
         return claimAccess(db);

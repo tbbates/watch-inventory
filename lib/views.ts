@@ -1,5 +1,7 @@
 import { canEdit, dateLabel, displayFieldValue, escape as e, isImageName, tableColumns } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member, Post } from './model.ts';
+
+type Authenticator = { id: string; friendly_name?: string; created_at: string };
 import { Marked } from 'marked';
 
 // Raw HTML is escaped, images are dropped, and only http(s)/mailto links survive.
@@ -29,7 +31,7 @@ export function page(title: string, content: string, member?: Member | null) {
 <div class="shell"><aside id="sidebar" class="sidebar"><nav aria-label="Main navigation">
 ${member ? '<a href="/">Collection</a>' : ''}<a href="/blog">Blog</a>
 ${member?.role === 'owner' ? '<a href="/categories">Categories</a><a href="/sharing">Sharing</a>' : ''}
-${member ? '<form action="/auth/sign-out" method="post"><button>Sign out</button></form>' : '<a href="/sign-in">Sign in</a>'}
+${member ? '<a href="/mfa">Two-factor</a><form action="/auth/sign-out" method="post"><button>Sign out</button></form>' : '<a href="/sign-in">Sign in</a>'}
 </nav></aside><main id="main" class="container">${content}</main></div></body></html>`;
 }
 
@@ -411,4 +413,46 @@ export function restorePage() {
     <div class="restore-report" role="status" aria-live="polite"></div>
     <progress hidden></progress></form>
   <script defer src="/fflate.js"></script>`;
+}
+
+const signOut = '<form action="/auth/sign-out" method="post"><button class="button secondary">Sign out</button></form>';
+const codeField = '<label>Six-digit code <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required autofocus></label>';
+const recoveryHelp = `<details><summary>Lost your authenticator?</summary>
+  <p>Use a backup authenticator if you added one. Otherwise the code cannot be skipped: a member asks the owner,
+  and the owner removes the lost authenticator in the Supabase dashboard (Authentication, then Users, then the user's MFA factors),
+  then signs in and sets up a new one.</p></details>`;
+
+export function mfaChallenge(factors: Authenticator[], message: string, thenPassword = false) {
+  const choose = factors.length > 1
+    ? `<label>Authenticator <select name="factor">${factors.map((f) => `<option value="${e(f.id)}">${e(f.friendly_name || 'Authenticator')}</option>`).join('')}</select></label>`
+    : `<input type="hidden" name="factor" value="${e(factors[0]?.id ?? '')}">`;
+  return page('Two-factor sign-in', `<section class="auth-panel"><h1>Two-factor sign-in</h1>${notice(message, !!message)}
+    <p>Enter the code from your authenticator app.</p>
+    <form action="/auth/mfa/verify" method="post" class="stack">${choose}${thenPassword ? '<input type="hidden" name="then" value="password">' : ''}
+    ${codeField}<button class="button">Verify</button></form>
+    ${recoveryHelp}${signOut}</section>`);
+}
+
+export function mfaEnroll(factorId: string, qr: string, secret: string, required: boolean, message: string) {
+  return page('Set up two-factor', `<section class="auth-panel"><h1>Set up two-factor sign-in</h1>${notice(message, !!message)}
+    ${required ? '<p>The owner account needs an authenticator app before it can open the collection.</p>' : ''}
+    <ol><li>Open an authenticator app (eg: 1Password, Google Authenticator, Authy).</li>
+    <li>Scan this code, or enter the key by hand.</li><li>Enter the six-digit code it shows.</li></ol>
+    <img class="mfa-qr" src="${e(qr)}" alt="QR code for your authenticator app" width="200" height="200">
+    <p>Key: <code class="mfa-secret">${e(secret)}</code></p>
+    <form action="/auth/mfa/verify" method="post" class="stack"><input type="hidden" name="factor" value="${e(factorId)}">
+    ${codeField}<button class="button">Turn on two-factor</button></form>
+    <p class="muted">Add a second authenticator later, on another device, as a backup.</p>
+    ${required ? signOut : '<p><a href="/mfa">Cancel</a></p>'}</section>`);
+}
+
+export function mfaSettings(member: Member | null, factors: Authenticator[], message: string) {
+  const list = factors.length
+    ? `<ul class="admin-list">${factors.map((f) => `<li>${e(f.friendly_name || 'Authenticator')} <span class="muted">added ${e(dateLabel(f.created_at))}</span>
+      <form action="/auth/mfa/remove" method="post" data-confirm="Remove this authenticator?"><input type="hidden" name="factor" value="${e(f.id)}">
+      <button class="button secondary">Remove</button></form></li>`).join('')}</ul>`
+    : '<p>Two-factor sign-in is off for your account.</p>';
+  return page('Two-factor', `<div class="page-heading"><h1>Two-factor sign-in</h1>
+    <a class="button" href="/mfa?add=1">${factors.length ? 'Add a backup authenticator' : 'Turn on two-factor'}</a></div>${notice(message)}
+    ${list}${member?.role === 'owner' ? '<p class="muted">The owner account always needs at least one authenticator.</p>' : ''}${recoveryHelp}`, member);
 }

@@ -1,4 +1,5 @@
 import { createServerClient } from '@supabase/ssr';
+import { mfaState } from './model.ts';
 import type { Member } from './model.ts';
 
 export class HttpError extends Error {
@@ -65,12 +66,16 @@ export async function currentMember(db: Database): Promise<Member | null> {
     if (grants.error) throw new HttpError(503, 'The collection is temporarily unavailable.');
     for (const g of grants.data ?? []) access[g.category_id] = g.role as 'editor' | 'viewer';
   }
-  return { user_id: data.user_id, email: data.email, role: data.role as Member['role'], access };
+  const { data: aal } = await db.auth.mfa.getAuthenticatorAssuranceLevel();
+  const hasAuthenticator = (user.factors ?? []).some((f) => f.status === 'verified');
+  const role = data.role as Member['role'];
+  return { user_id: data.user_id, email: data.email, role, access, mfa: mfaState(role, hasAuthenticator, aal?.currentLevel) };
 }
 
 export async function requireMember(db: Database) {
   const member = await currentMember(db);
   if (!member) throw new HttpError(401, 'Sign in with an account that has collection access.');
+  if (member.mfa !== 'ok') throw new HttpError(401, 'Finish two-factor sign-in, then try again.');
   return member;
 }
 

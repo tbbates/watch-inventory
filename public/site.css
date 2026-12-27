@@ -206,3 +206,5 @@ th { color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .
   .gallery, .edit-form { grid-template-columns: 1fr; }
   .page-heading { align-items: start; flex-direction: column; }
 }
+.mfa-qr { background: #fff; padding: .5rem; border-radius: .5rem; }
+.mfa-secret { word-break: break-all; }

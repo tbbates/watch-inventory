@@ -1,5 +1,13 @@
 export type Role = 'owner' | 'member';
-export type Member = { user_id: string; email: string; role: Role; access: Record<string, 'editor' | 'viewer'> };
+export type Member = { user_id: string; email: string; role: Role; access: Record<string, 'editor' | 'viewer'>; mfa?: MfaState };
+
+// 'challenge': has an authenticator but this session hasn't used it.
+// 'enroll': the owner has no authenticator yet and must add one.
+export type MfaState = 'ok' | 'challenge' | 'enroll';
+export function mfaState(role: Role | undefined, hasAuthenticator: boolean, level: string | null | undefined): MfaState {
+  if (hasAuthenticator) return level === 'aal2' ? 'ok' : 'challenge';
+  return role === 'owner' ? 'enroll' : 'ok';
+}
 
 export type FieldType = 'text' | 'number' | 'date' | 'money' | 'boolean' | 'select';
 export type Category = { id: string; name: string; icon_path: string | null; icon_title: string | null; hide_name: boolean; position: number };
