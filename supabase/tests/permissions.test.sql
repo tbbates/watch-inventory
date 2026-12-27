@@ -119,6 +119,10 @@ select pg_temp.check_permission((select count(*) from public.items) = 1, 'the ne
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000002', 'member@example.test');
 select pg_temp.check_permission((select array_agg(name order by name) from public.categories) = array['Alpha', 'Beta'],
   'member sees only granted categories');
+select pg_temp.check_permission((select count(*) from public.member_categories) = 2,
+  'member reads own category grants');
+select pg_temp.check_permission(not exists (select from public.member_categories
+  where user_id <> '00000000-0000-0000-0000-000000000002'), 'member cannot read other grants');
 select pg_temp.check_permission((select count(*) from public.items) = 2, 'member sees items only in granted categories');
 select pg_temp.check_permission((select count(*) from public.journal_entries) = 2, 'member reads journal in granted categories');
 insert into public.items (category_id, title) values ('a0000000-0000-0000-0000-000000000001', 'Editor add');
@@ -167,7 +171,9 @@ select pg_temp.denied($q$insert into public.categories (name, position) values (
 
 -- Owner sees and manages everything.
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test');
-select pg_temp.check_permission((select count(*) from public.categories) = 3, 'owner sees all categories');
+-- Migrations seed five categories, so count only the fixtures.
+select pg_temp.check_permission((select count(*) from public.categories where name in ('Alpha', 'Beta', 'Gamma')) = 3,
+  'owner sees all categories');
 select pg_temp.check_permission((select count(*) from public.items) >= 3, 'owner sees all items');
 select pg_temp.check_permission((select count(*) from public.members) = 3, 'owner can read the roster');
 select pg_temp.check_permission((select item_id from public.blog_posts where slug = 'published') =
