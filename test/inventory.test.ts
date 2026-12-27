@@ -710,3 +710,32 @@ test('category editor offers accuracy tracking; Due soon shows accuracy warnings
   const html = categoryGrid(member, [watchCat], undefined, [], [{ item, average: -12.3 }]);
   assert.match(html, /Due soon[\s\S]*href="\/c\/A\/i#accuracy">Sub<\/a>[\s\S]*Running -12\.3 s\/day/);
 });
+
+test('page head links the manifest, touch icon and theme color', async () => {
+  const { page } = await import('../lib/views.ts');
+  const html = page('T', '');
+  assert.match(html, /<link rel="manifest" href="\/manifest.webmanifest">/);
+  assert.match(html, /<link rel="apple-touch-icon" href="\/apple-touch-icon.png">/);
+  assert.match(html, /<meta name="theme-color" content="#[0-9a-f]{6}">/);
+  const { readFileSync } = await import('node:fs');
+  const manifest = JSON.parse(readFileSync('public/manifest.webmanifest', 'utf8'));
+  assert.equal(manifest.start_url, '/');
+  assert.equal(manifest.display, 'standalone');
+  for (const icon of manifest.icons) assert.ok(readFileSync(`public${icon.src}`).length, icon.src);
+  assert.deepEqual(manifest.icons.map((i: { sizes: string }) => i.sizes), ['192x192', '512x512']);
+});
+
+test('item photos: camera input, thumbnails in grid and gallery', async () => {
+  const { itemDetail, itemList } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'Watches', icon_path: null, icon_title: null, hide_name: false, position: 0 };
+  const item = { id: 'i', category_id: 'A', title: 'T', created_at: '', status: 'owned' } as any;
+  const withThumb = { id: 'p1', item_id: 'i', path: 'i/a.jpg', thumb_path: 'i/b.webp', filename: 'a.jpg', is_cover: true, created_at: '' };
+  const noThumb = { ...withThumb, id: 'p2', thumb_path: null, is_cover: false };
+  const detail = itemDetail(cat, [], item, [], [withThumb, noThumb], [], [], editorA);
+  assert.match(detail, /<input type="file" name="camera" accept="image\/\*" capture="environment"/);
+  assert.match(detail, /data-thumbs/);
+  assert.match(detail, /<a href="\/media\/item\/p1" [^>]*><img src="\/media\/item\/p1\?thumb"/);
+  assert.match(detail, /<img src="\/media\/item\/p2"/, 'no thumbnail: original');
+  const list = itemList(member, cat, [], [item], [], [withThumb], new URLSearchParams(), 1, 1, 50);
+  assert.match(list, /src="\/media\/item\/p1\?thumb"/);
+});

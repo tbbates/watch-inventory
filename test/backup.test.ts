@@ -15,7 +15,8 @@ const fixtures: Record<string, Record<string, unknown>[]> = {
   item_valuations: [{ id: 'v1', item_id: item, amount: '4200.00', currency: 'USD', as_of: '2026-06-01', source: 'appraisal', note: null }],
   tags: [{ id: 't1', name: 'Serviced', created_by: 'u1' }],
   item_tags: [{ item_id: item, tag_id: 't1' }],
-  item_photos: [{ id: 'p1', item_id: item, path: `${item}/bbbbbbbb-0000-0000-0000-000000000001.jpg`, filename: 'a.jpg', is_cover: true }],
+  item_photos: [{ id: 'p1', item_id: item, path: `${item}/bbbbbbbb-0000-0000-0000-000000000001.jpg`, filename: 'a.jpg', is_cover: true,
+    thumb_path: `${item}/bbbbbbbb-0000-0000-0000-000000000002.webp` }],
   journal_entries: [{ id: 'e1', item_id: item, body: 'Serviced' }],
   journal_sources: [{ id: 's1', entry_id: 'e1', item_id: item, kind: 'plaud', ref: 'f_1' }],
   attachments: [
@@ -30,6 +31,7 @@ const fixtures: Record<string, Record<string, unknown>[]> = {
 };
 const stored: Record<string, Blob> = {
   [`watch-photos/${item}/bbbbbbbb-0000-0000-0000-000000000001.jpg`]: new Blob(['photo'], { type: 'image/jpeg' }),
+  [`watch-photos/${item}/bbbbbbbb-0000-0000-0000-000000000002.webp`]: new Blob(['thumb'], { type: 'image/webp' }),
   [`attachments/i/${item}/cccccccc-0000-0000-0000-000000000001`]: new Blob(['wrist'], { type: 'image/jpeg' }),
   ['blog-photos/b1/dddddddd-0000-0000-0000-000000000001.png']: new Blob(['blog'], { type: 'image/png' }),
   [`category-icons/${cat}/aaaaaaaa-0000-0000-0000-000000000001.svg`]: new Blob(['<svg/>'], { type: 'image/svg+xml' }),
@@ -71,7 +73,7 @@ test('export ZIP holds every table and stored file, and backupObjects finds them
 
   const types = JSON.parse(strFromU8(files['storage.json']));
   const names = backupObjects(manifest).map(objectEntry);
-  assert.equal(names.length, 4);
+  assert.equal(names.length, 5);
   for (const name of names) {
     const key = name.slice('storage/'.length);
     assert.equal(strFromU8(files[name]), await stored[key].text(), name);

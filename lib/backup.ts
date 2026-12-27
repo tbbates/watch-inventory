@@ -42,6 +42,7 @@ export function backupObjects(manifest: Manifest): StoredObject[] {
       .map((path) => ({ bucket, path }));
   return [
     ...paths(manifest.photos, 'path', 'watch-photos'),
+    ...paths(manifest.photos, 'thumb_path', 'watch-photos'),
     ...paths(manifest.attachments, 'path', 'attachments'),
     ...paths(manifest.blog_posts, 'image_path', 'blog-photos'),
     ...paths(manifest.categories, 'icon_path', 'category-icons'),
@@ -157,7 +158,7 @@ export async function restorePost(db: Database, member: Member, stage: string, r
   if (stage === 'files') {
     // Sign only paths the restored rows reference.
     const [photos, attachments, posts, categories] = await Promise.all([
-      db.from('item_photos').select('path'),
+      db.from('item_photos').select('path, thumb_path'),
       db.from('attachments').select('path').not('path', 'is', null),
       db.from('blog_posts').select('image_path').not('image_path', 'is', null),
       db.from('categories').select('icon_path').not('icon_path', 'is', null),
