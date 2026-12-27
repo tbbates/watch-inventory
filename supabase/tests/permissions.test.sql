@@ -54,7 +54,8 @@ insert into public.items (id, category_id, title) values
 
 insert into public.item_photos (id, item_id, path, filename, is_cover) values
   ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1/one.jpg', 'one.jpg', true),
-  ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1/two.jpg', 'two.jpg', false);
+  ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1/two.jpg', 'two.jpg', false),
+  ('20000000-0000-0000-0000-0000000000c1', '10000000-0000-0000-0000-0000000000c3', '10000000-0000-0000-0000-0000000000c3/gamma.jpg', 'gamma.jpg', false);
 
 insert into public.journal_entries (item_id, author_id, author_email, body) values
   ('10000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001', 'owner@example.test', 'Owner entry'),
@@ -158,6 +159,8 @@ select pg_temp.check_permission((select count(*) from public.journal_entries whe
   'viewer cannot edit journal entries');
 select pg_temp.denied($q$update public.journal_entries set author_email = 'x@example.test' where body = 'Editor entry'$q$,
   'journal authorship cannot be changed');
+select pg_temp.denied($q$select public.set_item_cover('20000000-0000-0000-0000-0000000000c1')$q$,
+  'member cannot set a cover in an ungranted category');
 select public.set_item_cover(photo_id => '20000000-0000-0000-0000-000000000002');
 select pg_temp.check_permission((select array_agg(path) from public.item_photos where is_cover) =
   array['10000000-0000-0000-0000-0000000000a1/two.jpg'], 'editor can set a cover in a granted category');
