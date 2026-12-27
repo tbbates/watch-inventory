@@ -10,7 +10,11 @@ export function mfaState(role: Role | undefined, hasAuthenticator: boolean, leve
 }
 
 export type FieldType = 'text' | 'number' | 'date' | 'money' | 'boolean' | 'select';
-export type Category = { id: string; name: string; icon_path: string | null; icon_title: string | null; hide_name: boolean; position: number };
+export type Category = {
+  id: string; name: string; icon_path: string | null; icon_title: string | null; hide_name: boolean; position: number;
+  tracks_accuracy?: boolean;
+};
+export type AccuracyCheck = { id: string; item_id: string; checked_on: string; seconds_per_day: string | number; note: string | null; created_at: string };
 export type CategoryField = {
   id: string; category_id: string; label: string; field_type: FieldType;
   options: string[] | null; position: number; required: boolean;
@@ -167,6 +171,51 @@ export function statusFromForm(form: FormData) {
     status, acquired_from: value(form, 'acquired_from', 160) || null, departed_to: value(form, 'departed_to', 160) || null,
     departed_on: departed_on || null, included: Object.keys(includedLabels).filter((k) => chosen.has(k)),
   };
+}
+
+// Today's date where the owner lives; a UTC date would roll over in the evening.
+export function todayIn(zone = process.env.APP_TIME_ZONE || 'America/Chicago', now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+
+const daysAgo = (date: string, today: string) => Math.round((Date.parse(today) - Date.parse(date)) / 86400000);
+
+export function wearStats(dates: string[], today: string) {
+  const sorted = [...dates].sort().reverse();
+  return {
+    total: sorted.length, last: sorted[0] ?? null,
+    last30: sorted.filter((d) => daysAgo(d, today) < 30).length,
+    last90: sorted.filter((d) => daysAgo(d, today) < 90).length,
+    wornToday: sorted[0] === today,
+  };
+}
+
+export const signedSeconds = (n: number) => `${n > 0 ? '+' : ''}${Math.round(n * 10) / 10} s/day`;
+
+// Average of the newest 3 checks when it runs beyond 10 s/day either way; else null.
+export function accuracyWarning(checks: { seconds_per_day: string | number }[]) {
+  if (checks.length < 3) return null;
+  const average = checks.slice(0, 3).reduce((sum, c) => sum + Number(c.seconds_per_day), 0) / 3;
+  return Math.abs(average) > 10 ? Math.round(average * 10) / 10 : null;
+}
+
+export type RotationRow = { item: Item; last: string | null; daysSince: number | null; last90: number; wornToday: boolean; accuracy: number | null };
+
+// Never worn first, then longest since last worn.
+export function rotationRows(items: Item[], wear: Map<string, string[]>, accuracy: Map<string, number>, today: string): RotationRow[] {
+  return items.map((item) => {
+    const stats = wearStats(wear.get(item.id) ?? [], today);
+    return { item, last: stats.last, daysSince: stats.last ? daysAgo(stats.last, today) : null, last90: stats.last90,
+      wornToday: stats.wornToday, accuracy: accuracy.get(item.id) ?? null };
+  }).sort((a, b) => (b.daysSince ?? Infinity) - (a.daysSince ?? Infinity) || a.item.title.localeCompare(b.item.title));
+}
+
+export function accuracyFromForm(form: FormData, today = todayIn()) {
+  const checked_on = value(form, 'checked_on', 10);
+  if (!isoDate(checked_on) || checked_on > today) throw new InputError('Enter a valid check date, today or earlier.');
+  const seconds = value(form, 'seconds_per_day', 10);
+  if (!/^[+-]?\d{1,3}(\.\d)?$/.test(seconds)) throw new InputError('Enter seconds per day, eg: +2.5.');
+  return { checked_on, seconds_per_day: seconds.replace(/^\+/, ''), note: value(form, 'note', 500) || null };
 }
 
 export type DueRow = { item: Item; kind: 'service' | 'warranty'; due_on: string; overdue: boolean };

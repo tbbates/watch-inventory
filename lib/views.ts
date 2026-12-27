@@ -1,5 +1,5 @@
-import { canEdit, dateLabel, displayFieldValue, dueText, escape as e, includedLabels, isImageName, money, showChoices, statusLabels, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
-import type { Attachment, Category, CategoryField, DueRow, Entry, Item, ItemPhoto, ItemValue, Member, Post, Price, ServiceRecord, Tag, Valuation, ValueSummary } from './model.ts';
+import { accuracyWarning, canEdit, dateLabel, displayFieldValue, dueText, signedSeconds, todayIn, wearStats, escape as e, includedLabels, isImageName, money, showChoices, statusLabels, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
+import type { AccuracyCheck, Attachment, Category, RotationRow, CategoryField, DueRow, Entry, Item, ItemPhoto, ItemValue, Member, Post, Price, ServiceRecord, Tag, Valuation, ValueSummary } from './model.ts';
 import { Marked } from 'marked';
 
 type Authenticator = { id: string; friendly_name?: string; created_at: string };
@@ -30,7 +30,7 @@ export function page(title: string, content: string, member?: Member | null, set
 <a class="wordmark" href="/">Zeit Safe</a>
 ${member ? '<form class="site-search" action="/search" role="search"><input type="search" name="q" aria-label="Search the collection" placeholder="Search" maxlength="200"></form>' : ''}</header>
 <div class="shell"><aside id="sidebar" class="sidebar"><nav aria-label="Main navigation">
-${member ? '<a href="/">Collection</a>' : ''}<a href="/blog">Blog</a>
+${member ? '<a href="/">Collection</a><a href="/rotation">Rotation</a>' : ''}<a href="/blog">Blog</a>
 ${member?.role === 'owner' ? '<a href="/categories">Categories</a>' : ''}
 ${member ? `<details class="settings"${settingsOpen ? ' open' : ''}><summary>Settings</summary><a href="/tags">Tags</a>
 ${member.role === 'owner' ? '<a href="/sharing">Sharing</a>' : ''}<a href="/mfa">Two-factor</a>
@@ -108,14 +108,18 @@ function valueTable(categories: Category[], totals?: CollectionTotals) {
     <p class="muted">Gain or loss compares current value with purchase price, for items valued in the currency they were bought in.${notes ? ` ${e(notes)}.` : ''}</p></section>`;
 }
 
-function dueSection(rows: DueRow[]) {
-  if (!rows.length) return '';
+export type AccuracyAlert = { item: Item; average: number };
+
+function dueSection(rows: DueRow[], alerts: AccuracyAlert[] = []) {
+  if (!rows.length && !alerts.length) return '';
   return `<section class="section"><h2>Due soon</h2><ul class="admin-list">${rows.map((r) => `<li>
     <a href="/c/${e(r.item.category_id)}/${e(r.item.id)}#service">${e(r.item.title)}</a>
-    <span class="${r.overdue ? 'overdue' : 'muted'}">${e(dueText(r.kind, r.due_on, r.overdue))}</span></li>`).join('')}</ul></section>`;
+    <span class="${r.overdue ? 'overdue' : 'muted'}">${e(dueText(r.kind, r.due_on, r.overdue))}</span></li>`).join('')}${alerts.map((a) => `<li>
+    <a href="/c/${e(a.item.category_id)}/${e(a.item.id)}#accuracy">${e(a.item.title)}</a>
+    <span class="overdue">Running ${e(signedSeconds(a.average))} over the last 3 checks</span></li>`).join('')}</ul></section>`;
 }
 
-export function categoryGrid(member: Member, categories: Category[], totals?: CollectionTotals, due: DueRow[] = []) {
+export function categoryGrid(member: Member, categories: Category[], totals?: CollectionTotals, due: DueRow[] = [], alerts: AccuracyAlert[] = []) {
   return `<div class="page-heading"><h1>My Collection</h1>
   <div class="inline-actions"><a class="button secondary" href="/report">Insurance report</a>
   ${member.role === 'owner' ? '<a class="button secondary" href="/categories">Manage categories</a>' : ''}</div></div>
@@ -126,7 +130,7 @@ export function categoryGrid(member: Member, categories: Category[], totals?: Co
     ${iconOnly ? '' : `<h2>${e(c.name)}</h2>`}</a>`;
   }).join('')}</div>` :
     `<div class="empty"><h2>No categories yet</h2>${member.role === 'owner' ? '<a class="button" href="/categories/new">Add a category</a>' : ''}</div>`}
-  ${dueSection(due)}${valueTable(categories, totals)}`;
+  ${dueSection(due, alerts)}${valueTable(categories, totals)}`;
 }
 
 export function categoryManage(categories: Category[]) {
@@ -152,6 +156,7 @@ export function categoryEditor(category?: Category, fields: CategoryField[] = []
       <label>Icon title (tooltip and alt text for the icon)<input name="icon_title" value="${e(category.icon_title ?? '')}" maxlength="120"></label>
       <label class="check"><input type="checkbox" name="hide_name"${category.hide_name && category.icon_path ? ' checked' : ''}${category.icon_path ? '' : ' disabled'}> Show only the icon (hide the name on the collection)</label>
       ${category.icon_path ? '' : '<p class="muted">Upload an icon below to turn this on.</p>'}
+      <label class="check"><input type="checkbox" name="tracks_accuracy"${category.tracks_accuracy ? ' checked' : ''}> Track accuracy in seconds per day (watches)</label>
       <button class="button secondary">Save</button></form>
     <section class="section"><h2>Icon</h2>
       ${category.icon_path ? `<div class="icon-preview"><img class="editor-image" src="/icon/${category.id}" alt="Current icon">
@@ -404,16 +409,16 @@ function statusSection(base: string, item: Item, editable: boolean) {
       <button class="button secondary">Save</button></form></details>` : ''}</section>`;
 }
 
-function serviceFields(today: string, r?: ServiceRecord) {
+function serviceFields(today: string, r?: ServiceRecord, tracksAccuracy = false) {
   return `<label>Date <input type="date" name="serviced_on" value="${e(r?.serviced_on ?? today)}" max="${today}" required></label>
     <label>Done by <input name="serviced_by" value="${e(r?.serviced_by)}" maxlength="160" placeholder="Optional"></label>
     <label>Cost <input type="number" name="cost" value="${e(r?.cost)}" step="0.01" min="0" inputmode="decimal" placeholder="Optional"></label>
     <label>Currency <input name="currency" value="${e(r?.currency ?? 'USD')}" maxlength="3"></label>
-    <label>Accuracy after (seconds per day) <input name="accuracy_spd" value="${e(r?.accuracy_spd)}" maxlength="10" placeholder="eg: +2.5"></label>
+    ${tracksAccuracy ? `<label>Accuracy after (seconds per day) <input name="accuracy_spd" value="${e(r?.accuracy_spd)}" maxlength="10" placeholder="eg: +2.5"></label>` : ''}
     <label>Work done <textarea name="work_done" maxlength="4000" rows="3" required>${e(r?.work_done)}</textarea></label>`;
 }
 
-function serviceSection(base: string, item: Item, records: ServiceRecord[], editable: boolean) {
+function serviceSection(base: string, item: Item, records: ServiceRecord[], editable: boolean, tracksAccuracy = false) {
   const today = new Date().toISOString().slice(0, 10);
   const shown = (d?: string | null) => d ? e(dateLabel(d)) : '<span class="muted">Not set</span>';
   const facts = (r: ServiceRecord) => [
@@ -431,15 +436,62 @@ function serviceSection(base: string, item: Item, records: ServiceRecord[], edit
       <span>${e(r.serviced_by)}</span><div class="markdown">${markdown(r.work_done)}</div>
       ${facts(r) ? `<p class="muted">${e(facts(r))}</p>` : ''}
       ${editable ? `<details class="attach"><summary>Edit record</summary><form method="post" action="${base}/${e(r.id)}" class="stack">
-        ${serviceFields(today, r)}<button class="button secondary">Save record</button></form>
+        ${serviceFields(today, r, tracksAccuracy)}<button class="button secondary">Save record</button></form>
         <form method="post" action="${base}/${e(r.id)}/delete" data-confirm="Delete this service record?">
         <button class="text-button danger">Delete record</button></form></details>` : ''}</li>`).join('')}</ol>`
       : '<p class="muted">No service records yet.</p>'}
     ${editable ? `<details class="attach"><summary>Add a service record</summary><form method="post" action="${base}" class="stack">
-      ${serviceFields(today)}<button class="button secondary">Add record</button></form></details>` : ''}</section>`;
+      ${serviceFields(today, undefined, tracksAccuracy)}<button class="button secondary">Add record</button></form></details>` : ''}</section>`;
 }
 
-export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], attachments: Attachment[], member: Member, message = '', tags: Tag[] = [], allTags: Tag[] = [], valuations: Valuation[] = [], service: ServiceRecord[] = []) {
+function wearButton(base: string, worn: boolean, next = '') {
+  const back = next ? `<input type="hidden" name="next" value="${e(next)}">` : '';
+  return worn
+    ? `<span class="muted">Worn today</span> <form method="post" action="${base}/wear/undo" class="inline-form">${back}<button class="text-button">Undo</button></form>`
+    : `<form method="post" action="${base}/wear">${back}<button class="button">Wore it today</button></form>`;
+}
+
+function wearSection(base: string, item: Item, dates: string[], editable: boolean) {
+  const s = wearStats(dates, todayIn());
+  return `<section class="section" id="wear"><h2>Wear</h2>
+    ${editable && (item.status ?? 'owned') === 'owned' ? wearButton(base, s.wornToday) : ''}
+    <dl class="specs"><div><dt>Times worn</dt><dd>${s.total}</dd></div>
+    <div><dt>Last worn</dt><dd>${s.last ? e(dateLabel(s.last)) : 'Never'}</dd></div>
+    <div><dt>Last 30 days</dt><dd>${s.last30}</dd></div><div><dt>Last 90 days</dt><dd>${s.last90}</dd></div></dl></section>`;
+}
+
+function accuracySection(base: string, checks: AccuracyCheck[], service: ServiceRecord[], editable: boolean) {
+  const today = todayIn();
+  const warning = accuracyWarning(checks);
+  const baseline = service.find((r) => r.accuracy_spd != null);
+  return `<section class="section" id="accuracy"><h2>Accuracy</h2>
+    ${warning === null ? '' : `<p class="notice error" role="status">Running ${e(signedSeconds(warning))} over the last 3 checks. It may need service.</p>`}
+    <dl class="specs"><div><dt>Latest</dt><dd>${checks[0] ? `${e(signedSeconds(Number(checks[0].seconds_per_day)))}, ${e(dateLabel(checks[0].checked_on))}` : 'No checks yet'}</dd></div>
+    ${baseline ? `<div><dt>After last service</dt><dd>${e(signedSeconds(Number(baseline.accuracy_spd)))}, ${e(dateLabel(baseline.serviced_on))}</dd></div>` : ''}</dl>
+    ${checks.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Rate</th><th>Note</th>${editable ? '<th></th>' : ''}</tr></thead>
+      <tbody>${checks.map((c) => `<tr><td>${e(dateLabel(c.checked_on))}</td><td>${e(signedSeconds(Number(c.seconds_per_day)))}</td><td>${e(c.note)}</td>
+      ${editable ? `<td><form method="post" action="${base}/${e(c.id)}/delete" data-confirm="Delete this check?">
+        <button class="text-button danger">Delete</button></form></td>` : ''}</tr>`).join('')}</tbody></table></div>` : ''}
+    ${editable ? `<form method="post" action="${base}" class="inline-actions">
+      <label>Date <input type="date" name="checked_on" value="${today}" max="${today}" required></label>
+      <label>Seconds per day <input name="seconds_per_day" maxlength="6" placeholder="eg: +2.5" required></label>
+      <label>Note <input name="note" maxlength="500" placeholder="Optional"></label>
+      <button class="button secondary">Add check</button></form>` : ''}</section>`;
+}
+
+export function rotationPage(rows: RotationRow[], categories: Category[], selected: string, member: Member) {
+  const next = selected ? `/rotation?c=${selected}` : '/rotation';
+  return `<div class="page-heading"><h1>Rotation</h1></div>
+  <form method="get" action="/rotation" class="inline-actions"><label>Category <select name="c">${option('All', '', selected)}${categories
+    .map((c) => option(c.name, c.id, selected)).join('')}</select></label><button class="button secondary">Show</button></form>
+  ${rows.length ? `<ul class="admin-list rotation">${rows.map((r) => `<li><span><a href="/c/${e(r.item.category_id)}/${e(r.item.id)}">${e(r.item.title)}</a>
+    <span class="muted">${r.daysSince === null ? 'Never worn' : r.daysSince === 0 ? 'Worn today' : `${r.daysSince} ${r.daysSince === 1 ? 'day' : 'days'} since worn`},
+    ${r.last90} in 90 days${r.accuracy === null ? '' : `, ${e(signedSeconds(r.accuracy))}`}</span></span>
+    ${canEdit(member, r.item.category_id) ? wearButton(`/c/${e(r.item.category_id)}/${e(r.item.id)}`, r.wornToday, next) : ''}</li>`).join('')}</ul>`
+    : '<p class="muted">No owned items to rotate.</p>'}`;
+}
+
+export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], attachments: Attachment[], member: Member, message = '', tags: Tag[] = [], allTags: Tag[] = [], valuations: Valuation[] = [], service: ServiceRecord[] = [], wear: string[] = [], accuracy: AccuracyCheck[] = []) {
   const byField = new Map(values.map((v) => [v.field_id, v]));
   const editable = canEdit(member, category.id);
   const specs = fields.map((f) => [f.label, displayFieldValue(f, byField.get(f.id))] as const).filter(([, val]) => val !== '');
@@ -459,7 +511,9 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
     </div>
   </div>${statusSection(`/c/${category.id}/${item.id}/status`, item, editable)}
   ${valueSection(`/c/${category.id}/${item.id}/valuations`, valuations, purchasePrices(fields, values.map((v) => ({ ...v, item_id: item.id }))).get(item.id), editable)}
-  ${serviceSection(`/c/${category.id}/${item.id}/service`, item, service, editable)}
+  ${wearSection(`/c/${category.id}/${item.id}`, item, wear, editable)}
+  ${category.tracks_accuracy ? accuracySection(`/c/${category.id}/${item.id}/accuracy`, accuracy, service, editable) : ''}
+  ${serviceSection(`/c/${category.id}/${item.id}/service`, item, service, editable, category.tracks_accuracy)}
   ${attachmentsSection(`/c/${category.id}/${item.id}/attachments`, attachments.filter((a) => !a.entry_id), editable)}
   ${itemJournal(category.id, item, entries, attachments, member)}
   ${editable ? `<form class="section" method="post" action="/c/${category.id}/${item.id}/delete" data-confirm="Permanently delete this item and its journal and photos?">

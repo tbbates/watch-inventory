@@ -106,6 +106,14 @@ insert into public.service_records (id, item_id, serviced_on, serviced_by, work_
   ('90000000-0000-0000-0000-0000000000b2', '10000000-0000-0000-0000-0000000000b2', '2026-01-01', 'Shop', 'Overhaul', '00000000-0000-0000-0000-000000000001'),
   ('90000000-0000-0000-0000-0000000000c3', '10000000-0000-0000-0000-0000000000c3', '2026-01-01', 'Shop', 'Overhaul', '00000000-0000-0000-0000-000000000001');
 
+-- Wear and accuracy. Alpha and Beta track accuracy; Gamma does not.
+update public.categories set tracks_accuracy = true where name in ('Alpha', 'Beta');
+insert into public.wear_log (item_id, worn_on, created_by) values
+  ('10000000-0000-0000-0000-0000000000b2', '2026-12-01', '00000000-0000-0000-0000-000000000001'),
+  ('10000000-0000-0000-0000-0000000000c3', '2026-12-01', '00000000-0000-0000-0000-000000000001');
+insert into public.accuracy_checks (id, item_id, checked_on, seconds_per_day, created_by) values
+  ('a1000000-0000-0000-0000-0000000000b2', '10000000-0000-0000-0000-0000000000b2', '2026-12-01', 3.5, '00000000-0000-0000-0000-000000000001');
+
 -- Invites: unconfirmed (no match), new (editor on Alpha).
 insert into public.collection_invites (email) values ('unconfirmed@example.test'), ('new@example.test');
 insert into public.invite_categories (email, category_id, role) values
@@ -130,6 +138,8 @@ select pg_temp.denied('select * from public.member_categories', 'anonymous grant
 select pg_temp.denied('select * from public.item_valuations', 'anonymous valuation reads');
 select pg_temp.denied('select * from public.service_records', 'anonymous service reads');
 select pg_temp.denied('select * from public.reminder_log', 'anonymous reminder log reads');
+select pg_temp.denied('select * from public.wear_log', 'anonymous wear reads');
+select pg_temp.denied('select * from public.accuracy_checks', 'anonymous accuracy reads');
 select pg_temp.denied('select * from public.due_reminders()', 'anonymous due reminders');
 select pg_temp.denied('select * from public.item_current_valuations', 'anonymous current value reads');
 select pg_temp.denied('select public.claim_collection_invite()', 'anonymous invite claims');
@@ -350,6 +360,33 @@ update public.service_records set work_done = 'changed' where id = '90000000-000
 delete from public.service_records where id = '90000000-0000-0000-0000-0000000000b2';
 update public.items set next_service_due = '2027-01-01' where id = '10000000-0000-0000-0000-0000000000b2';
 select pg_temp.denied('select * from public.reminder_log', 'members cannot read the reminder log');
+-- Wear and accuracy as the member.
+select pg_temp.check_permission((select array_agg(item_id::text) from public.wear_log) = array['10000000-0000-0000-0000-0000000000b2'],
+  'member sees wear in granted categories only');
+insert into public.wear_log (item_id, worn_on) values ('10000000-0000-0000-0000-0000000000a1', '2026-12-20');
+insert into public.wear_log (item_id, worn_on) values ('10000000-0000-0000-0000-0000000000a1', '2026-12-20') on conflict do nothing;
+select pg_temp.check_permission((select count(*) = 1 and bool_and(created_by = '00000000-0000-0000-0000-000000000002')
+  from public.wear_log where item_id = '10000000-0000-0000-0000-0000000000a1'), 'editor logs wear once per day, credited to them');
+select pg_temp.denied($q$insert into public.wear_log (item_id, worn_on) values ('10000000-0000-0000-0000-0000000000b2', '2026-12-20')$q$,
+  'viewer cannot log wear');
+select pg_temp.denied($q$insert into public.wear_log (item_id, worn_on) values ('10000000-0000-0000-0000-0000000000c3', '2026-12-20')$q$,
+  'member cannot log wear in ungranted categories');
+delete from public.wear_log where item_id = '10000000-0000-0000-0000-0000000000b2';
+insert into public.accuracy_checks (item_id, checked_on, seconds_per_day, note)
+  values ('10000000-0000-0000-0000-0000000000a1', '2026-12-20', -2.5, 'Timegrapher');
+select pg_temp.check_permission((select count(*) = 1 from public.accuracy_checks where item_id = '10000000-0000-0000-0000-0000000000a1'),
+  'editor adds accuracy checks');
+select pg_temp.denied($q$insert into public.accuracy_checks (item_id, checked_on, seconds_per_day)
+  values ('10000000-0000-0000-0000-0000000000b2', '2026-12-20', 1)$q$, 'viewer cannot add accuracy checks');
+update public.categories set tracks_accuracy = false where true; -- RLS leaves categories to the owner
+delete from public.accuracy_checks where id = 'a1000000-0000-0000-0000-0000000000b2';
+reset role;
+select pg_temp.check_permission(exists (select from public.wear_log where item_id = '10000000-0000-0000-0000-0000000000b2')
+  and exists (select from public.accuracy_checks where id = 'a1000000-0000-0000-0000-0000000000b2')
+  and (select tracks_accuracy from public.categories where name = 'Alpha'),
+  'viewer cannot delete wear or accuracy; member cannot change the category flag');
+set local role authenticated;
+
 -- Status and provenance.
 select pg_temp.check_permission((select status = 'owned' and included = '{}' from public.items
   where id = '10000000-0000-0000-0000-0000000000a1'), 'items start owned with an empty checklist');
@@ -406,6 +443,16 @@ select pg_temp.check_permission(not exists (select from public.tags where name =
   and (select count(*) from public.item_tags where tag_id = '60000000-0000-0000-0000-0000000000ab') = 2,
   'owner renames and merges tags');
 select pg_temp.check_permission((select count(*) from public.item_current_valuations) = 3, 'owner sees every current value');
+do $$ begin
+  insert into public.accuracy_checks (item_id, checked_on, seconds_per_day)
+    values ('10000000-0000-0000-0000-0000000000c3', '2026-12-20', 1);
+  raise exception 'Permission test failed: accuracy accepted where the category does not track it';
+exception when insufficient_privilege then null;
+end $$;
+update public.categories set tracks_accuracy = true where name = 'Gamma';
+insert into public.accuracy_checks (item_id, checked_on, seconds_per_day) values ('10000000-0000-0000-0000-0000000000c3', '2026-12-20', 1);
+select pg_temp.check_permission(exists (select from public.accuracy_checks where item_id = '10000000-0000-0000-0000-0000000000c3'),
+  'owner turns on accuracy tracking, then checks can be added');
 delete from public.tags where name = 'gamma-only';
 select pg_temp.check_permission(not exists (select from public.item_tags where tag_id = '60000000-0000-0000-0000-0000000000c3'),
   'owner deletes a tag and its uses');

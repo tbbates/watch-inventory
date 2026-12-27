@@ -612,3 +612,101 @@ test('item Status section: badge, provenance, checklist; editors get the form', 
   assert.doesNotMatch(view, /class="status"|action="\/c\/A\/i\/status"/);
   assert.match(view, /Included<\/dt><dd>Nothing recorded/);
 });
+
+test('todayIn uses the configured zone, not UTC', async () => {
+  const { todayIn } = await import('../lib/model.ts');
+  // 01:30 UTC on Dec 28 is still Dec 27 in Chicago.
+  assert.equal(todayIn('America/Chicago', new Date('2026-12-28T01:30:00Z')), '2026-12-27');
+  assert.equal(todayIn('UTC', new Date('2026-12-28T01:30:00Z')), '2026-12-28');
+});
+
+test('wearStats counts total, last worn and recent wears', async () => {
+  const { wearStats } = await import('../lib/model.ts');
+  assert.deepEqual(wearStats(['2026-12-27', '2026-11-28', '2026-11-27', '2026-09-29', '2026-01-01'], '2026-12-27'),
+    { total: 5, last: '2026-12-27', last30: 2, last90: 4, wornToday: true });
+  assert.deepEqual(wearStats([], '2026-12-27'), { total: 0, last: null, last30: 0, last90: 0, wornToday: false });
+});
+
+test('accuracyWarning: average of the last 3 checks beyond 10 s/day', async () => {
+  const { accuracyWarning } = await import('../lib/model.ts');
+  const c = (...n: number[]) => n.map((seconds_per_day) => ({ seconds_per_day }));
+  assert.equal(accuracyWarning(c(12, 11, 9, -50)), 10.7);
+  assert.equal(accuracyWarning(c(-12, -11, -9)), -10.7);
+  assert.equal(accuracyWarning(c(10, 10, 10)), null);
+  assert.equal(accuracyWarning(c(40, 40)), null);
+});
+
+test('rotationRows: never worn first, then longest unworn', async () => {
+  const { rotationRows } = await import('../lib/model.ts');
+  const item = (id: string) => ({ id, category_id: 'A', title: id, created_at: '' });
+  const rows = rotationRows([item('b'), item('a'), item('c'), item('d')],
+    new Map([['b', ['2026-12-20', '2026-10-01']], ['c', ['2026-12-27']], ['d', ['2026-11-01']]]), new Map([['c', 2.5]]), '2026-12-27');
+  assert.deepEqual(rows.map((r) => [r.item.id, r.daysSince, r.last90, r.wornToday, r.accuracy]),
+    [['a', null, 0, false, null], ['d', 56, 1, false, null], ['b', 7, 2, false, null], ['c', 0, 1, true, 2.5]]);
+});
+
+test('accuracyFromForm validates date, seconds per day and note', async () => {
+  const { accuracyFromForm } = await import('../lib/model.ts');
+  const form = (over: Record<string, string>) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries({ checked_on: '2026-12-20', seconds_per_day: '+3.5', note: ' Bench ', ...over })) f.set(k, v);
+    return f;
+  };
+  assert.deepEqual(accuracyFromForm(form({}), '2026-12-27'), { checked_on: '2026-12-20', seconds_per_day: '3.5', note: 'Bench' });
+  assert.equal(accuracyFromForm(form({ note: '', seconds_per_day: '-2' }), '2026-12-27').note, null);
+  const bad: Record<string, string>[] = [{ checked_on: '2026-12-28' }, { seconds_per_day: '' }, { seconds_per_day: '1.25' }, { seconds_per_day: 'x' }];
+  for (const over of bad) assert.throws(() => accuracyFromForm(form(over), '2026-12-27'), JSON.stringify(over));
+});
+
+const watchCat = { id: 'A', name: 'Watches', icon_path: null, icon_title: null, hide_name: false, position: 0, tracks_accuracy: true } as any;
+const ringCat = { ...watchCat, name: 'Rings', tracks_accuracy: false };
+
+test('item page: wear button and undo for editors, accuracy only where tracked', async () => {
+  const { itemDetail } = await import('../lib/views.ts');
+  const item = { id: 'i', category_id: 'A', title: 'T', created_at: '', status: 'owned' } as any;
+  const today = (await import('../lib/model.ts')).todayIn();
+  const checks = [{ id: 'k1', item_id: 'i', checked_on: '2026-12-20', seconds_per_day: '12', note: 'Bench', created_at: '' },
+    { id: 'k2', item_id: 'i', checked_on: '2026-12-10', seconds_per_day: '11', note: null, created_at: '' },
+    { id: 'k3', item_id: 'i', checked_on: '2026-12-01', seconds_per_day: '10', note: null, created_at: '' }];
+  const fresh = itemDetail(watchCat, [], item, [], [], [], [], editorA, '', [], [], [], [], [], checks);
+  assert.match(fresh, /<section class="section" id="wear"><h2>Wear<\/h2>/);
+  assert.match(fresh, /<form method="post" action="\/c\/A\/i\/wear"><button class="button">Wore it today<\/button>/);
+  assert.match(fresh, /<section class="section" id="accuracy"><h2>Accuracy<\/h2>/);
+  assert.match(fresh, /Running \+11 s\/day over the last 3 checks/);
+  assert.match(fresh, /action="\/c\/A\/i\/accuracy\/k1\/delete"/);
+  assert.match(fresh, /name="accuracy_spd"/, 'service form asks for accuracy');
+  const worn = itemDetail(watchCat, [], item, [], [], [], [], editorA, '', [], [], [], [], [today], []);
+  assert.match(worn, /Worn today[\s\S]*action="\/c\/A\/i\/wear\/undo"/);
+  const ring = itemDetail(ringCat, [], item, [], [], [], [], editorA, '', [], [], [], [], [], checks);
+  assert.doesNotMatch(ring, /id="accuracy"|name="accuracy_spd"/);
+  assert.match(ring, /Wore it today/);
+  const view = itemDetail(watchCat, [], item, [], [], [], [], member, '', [], [], [], [], [], checks);
+  assert.doesNotMatch(view, /\/wear"|\/accuracy"/);
+  assert.match(view, /\+12 s\/day/);
+  const sold = itemDetail(watchCat, [], { ...item, status: 'sold' }, [], [], [], [], editorA);
+  assert.doesNotMatch(sold, /Wore it today/);
+});
+
+test('rotation page lists rows with wear buttons and a category filter', async () => {
+  const { rotationPage } = await import('../lib/views.ts');
+  const item = { id: 'i', category_id: 'A', title: 'Sub <1>', created_at: '' };
+  const rows = [{ item, last: null, daysSince: null, last90: 0, wornToday: false, accuracy: 3.5 },
+    { item: { ...item, id: 'j', title: 'Worn' }, last: '2026-12-27', daysSince: 0, last90: 1, wornToday: true, accuracy: null }];
+  const html = rotationPage(rows, [watchCat, ringCat], 'A', editorA);
+  assert.match(html, /<h1>Rotation<\/h1>/);
+  assert.match(html, /<select name="c">[\s\S]*<option value="A" selected>Watches<\/option>/);
+  assert.match(html, /href="\/c\/A\/i">Sub &lt;1&gt;<\/a>[\s\S]*Never worn[\s\S]*\+3\.5 s\/day/);
+  assert.match(html, /action="\/c\/A\/i\/wear"[\s\S]*name="next" value="\/rotation\?c=A"/);
+  assert.match(html, /Worn today/);
+  assert.doesNotMatch(rotationPage(rows, [watchCat], '', member), /action="\/c\/A\/i\/wear"/);
+  assert.match(rotationPage([], [watchCat], '', member), /No owned items to rotate/);
+});
+
+test('category editor offers accuracy tracking; Due soon shows accuracy warnings', async () => {
+  const { categoryEditor, categoryGrid } = await import('../lib/views.ts');
+  assert.match(categoryEditor(watchCat), /<input type="checkbox" name="tracks_accuracy" checked> Track accuracy/);
+  assert.doesNotMatch(categoryEditor(ringCat), /name="tracks_accuracy" checked/);
+  const item = { id: 'i', category_id: 'A', title: 'Sub', created_at: '' };
+  const html = categoryGrid(member, [watchCat], undefined, [], [{ item, average: -12.3 }]);
+  assert.match(html, /Due soon[\s\S]*href="\/c\/A\/i#accuracy">Sub<\/a>[\s\S]*Running -12\.3 s\/day/);
+});

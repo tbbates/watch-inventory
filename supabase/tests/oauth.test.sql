@@ -83,6 +83,11 @@ insert into storage.objects (bucket_id, name) values
   ('watch-photos', '10000000-0000-0000-0000-0000000000a1/one.jpg');
 insert into public.item_valuations (item_id, amount, currency, as_of, source, created_by) values
   ('10000000-0000-0000-0000-0000000000a1', 5000, 'USD', '2026-01-01', 'market', '00000000-0000-0000-0000-000000000001');
+update public.categories set tracks_accuracy = true where name = 'Alpha';
+insert into public.wear_log (item_id, worn_on, created_by) values
+  ('10000000-0000-0000-0000-0000000000a1', '2026-12-01', '00000000-0000-0000-0000-000000000001');
+insert into public.accuracy_checks (item_id, checked_on, seconds_per_day, created_by) values
+  ('10000000-0000-0000-0000-0000000000a1', '2026-12-01', 2, '00000000-0000-0000-0000-000000000001');
 insert into public.service_records (item_id, serviced_on, work_done, created_by) values
   ('10000000-0000-0000-0000-0000000000a1', '2026-01-01', 'Overhaul', '00000000-0000-0000-0000-000000000001');
 
@@ -138,7 +143,7 @@ insert into public.attachments (item_id, url, label) values ('10000000-0000-0000
 
 -- No deletes anywhere, no edits outside the journal.
 select pg_temp.attempt(format('delete from %s where true', t)) from unnest(array['public.journal_entries',
-  'public.journal_sources', 'public.item_tags', 'public.attachments', 'public.items', 'public.item_valuations', 'public.service_records', 'storage.objects']) t;
+  'public.journal_sources', 'public.item_tags', 'public.attachments', 'public.items', 'public.item_valuations', 'public.service_records', 'public.wear_log', 'public.accuracy_checks', 'storage.objects']) t;
 select pg_temp.attempt($q$update public.service_records set work_done = 'Changed' where true$q$);
 select pg_temp.attempt($q$update public.items set next_service_due = '2030-01-01' where true$q$);
 select pg_temp.attempt($q$update public.items set status = 'sold' where true$q$);
@@ -150,6 +155,9 @@ select pg_temp.fails($q$insert into public.item_valuations (item_id, amount, cur
   values ('10000000-0000-0000-0000-0000000000a1', 1, 'USD', '2026-01-01', 'market')$q$, 'add a valuation');
 select pg_temp.fails($q$insert into public.service_records (item_id, serviced_on, work_done)
   values ('10000000-0000-0000-0000-0000000000a1', '2026-01-01', 'x')$q$, 'add a service record');
+select pg_temp.fails($q$insert into public.wear_log (item_id, worn_on) values ('10000000-0000-0000-0000-0000000000a1', '2026-12-20')$q$, 'log wear');
+select pg_temp.fails($q$insert into public.accuracy_checks (item_id, checked_on, seconds_per_day)
+  values ('10000000-0000-0000-0000-0000000000a1', '2026-12-20', 1)$q$, 'add an accuracy check');
 select pg_temp.fails($q$select public.set_item_cover('20000000-0000-0000-0000-0000000000a1')$q$, 'set cover');
 select pg_temp.fails($q$select public.merge_tags('60000000-0000-0000-0000-0000000000a1', (select id from public.tags where name = 'from-claude'))$q$, 'merge tags');
 
@@ -162,6 +170,8 @@ select pg_temp.check((select count(*) = 1 from public.item_valuations), 'valuati
 select pg_temp.check((select count(*) = 1 from public.service_records where work_done = 'Overhaul'), 'service records survive unchanged');
 select pg_temp.check(not exists (select from public.items where next_service_due is not null), 'service dates unchanged');
 select pg_temp.check(not exists (select from public.items where status <> 'owned'), 'status unchanged');
+select pg_temp.check((select count(*) = 1 from public.wear_log) and (select count(*) = 1 from public.accuracy_checks),
+  'wear and accuracy survive');
 select pg_temp.check((select count(*) = 4 from public.items where title <> 'Renamed'), 'items survive unrenamed');
 select pg_temp.check((select count(*) = 1 from storage.objects where bucket_id = 'watch-photos'), 'storage objects survive');
 set local role authenticated;

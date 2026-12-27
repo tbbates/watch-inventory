@@ -9,6 +9,8 @@ const fixtures: Record<string, Record<string, unknown>[]> = {
   category_fields: [{ id: 'f1', category_id: cat, label: 'Maker' }],
   items: [{ id: item, category_id: cat, title: 'Speedmaster' }],
   item_values: [{ item_id: item, field_id: 'f1', value_text: 'Omega' }],
+  wear_log: [{ item_id: item, worn_on: '2026-12-01' }],
+  accuracy_checks: [{ id: 'a1', item_id: item, checked_on: '2026-12-01', seconds_per_day: '2.0' }],
   service_records: [{ id: 's1', item_id: item, serviced_on: '2026-03-01', work_done: 'Service' }],
   item_valuations: [{ id: 'v1', item_id: item, amount: '4200.00', currency: 'USD', as_of: '2026-06-01', source: 'appraisal', note: null }],
   tags: [{ id: 't1', name: 'Serviced', created_by: 'u1' }],
@@ -64,6 +66,8 @@ test('export ZIP holds every table and stored file, and backupObjects finds them
   assert.deepEqual(manifest.item_tags, fixtures.item_tags);
   assert.deepEqual(manifest.valuations, fixtures.item_valuations);
   assert.deepEqual(manifest.service, fixtures.service_records);
+  assert.deepEqual(manifest.wear, fixtures.wear_log);
+  assert.deepEqual(manifest.accuracy, fixtures.accuracy_checks);
 
   const types = JSON.parse(strFromU8(files['storage.json']));
   const names = backupObjects(manifest).map(objectEntry);
