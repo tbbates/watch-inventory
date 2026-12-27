@@ -6,8 +6,9 @@ import { categoriesGet, categoriesPost } from '../../lib/categories.ts';
 import { categoryExport, categoryList, chooser, itemGet, itemPost } from '../../lib/collection.ts';
 import { assertOrigin, currentMember, database, html, HttpError, noCache, redirect, requireMember } from '../../lib/http.ts';
 import { iconGet, photoAction, photoGet, photosRemove, upload } from '../../lib/media.ts';
-import { InputError, uuid } from '../../lib/model.ts';
+import { InputError, safeNext, uuid } from '../../lib/model.ts';
 import { sharingGet, sharingPost } from '../../lib/sharing.ts';
+import { consentGet, consentPost } from '../../lib/oauth.ts';
 import { searchGet } from '../../lib/search.ts';
 import { itemTagPost, tagsGet, tagsPost } from '../../lib/tags.ts';
 import { issuePage } from '../../lib/views.ts';
@@ -38,11 +39,15 @@ export async function GET(request: Request) {
 
     const db = await database();
     const member = await currentMember(db);
-    if (member && member.mfa !== 'ok') return redirect('/mfa');
+    if (member && member.mfa !== 'ok') {
+      const next = safeNext(url.pathname + url.search);
+      return redirect(next && next !== '/' ? `/mfa?${new URLSearchParams({ next })}` : '/mfa');
+    }
     if (section === 'blog') return await blogGet(db, member, parts);
     if (section === 'media' && p2 && uuid(p2)) return await photoGet(db, member, p1, p2);
     if (section === 'icon' && uuid(p1)) return await iconGet(db, member, p1);
 
+    if (section === 'oauth' && p1 === 'consent' && !p2) return await consentGet(db, member, url);
     if (!member) {
       if (!section) return redirect('/sign-in');
       throw new HttpError(401, 'Sign in with an account that has collection access.');
@@ -82,6 +87,7 @@ export async function POST(request: Request) {
 
     const db = await database();
     const member = await requireMember(db);
+    if (section === 'oauth' && p1 === 'consent' && !p2) return await consentPost(db, member, form);
     if (section === 'sharing') return await sharingPost(db, member, parts, form);
     if (section === 'tags' && p1 && p2 && !p3) return await tagsPost(db, member, p1, p2, form);
     if (section === 'categories') {

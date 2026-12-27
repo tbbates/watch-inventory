@@ -40,7 +40,9 @@ export function notice(message: string, error = false) {
   return message ? `<p class="notice${error ? ' error' : ''}" role="${error ? 'alert' : 'status'}">${e(message)}</p>` : '';
 }
 
-export function authPage(mode: string, message: string, email: string) {
+const nextField = (next: string) => next ? `<input type="hidden" name="next" value="${e(next)}">` : '';
+
+export function authPage(mode: string, message: string, email: string, next = '') {
   const modes: Record<string, [string, string, string]> = {
     '/sign-in': ['Sign in', '/auth/sign-in', 'Sign in'],
     '/accept-invite': ['Accept your invitation', '/auth/sign-up', 'Create account'],
@@ -51,7 +53,7 @@ export function authPage(mode: string, message: string, email: string) {
   const emailField = mode !== '/new-password';
   const passwordField = mode !== '/forgot-password';
   return page(title, `<section class="auth-panel"><h1>${title}</h1>${notice(message)}
-    <form action="${action}" method="post" class="stack">
+    <form action="${action}" method="post" class="stack">${mode === '/sign-in' ? nextField(next) : ''}
     ${emailField ? `<label>Email <input type="email" name="email" value="${e(email)}" autocomplete="email" required></label>` : ''}
     ${passwordField ? `<label>Password <input type="password" name="password" autocomplete="${mode === '/sign-in' ? 'current-password' : 'new-password'}"
       ${mode === '/sign-in' ? '' : 'minlength="8"'} required></label>` : ''}
@@ -427,25 +429,25 @@ const recoveryHelp = `<details><summary>Lost your authenticator?</summary>
   and the owner removes the lost authenticator in the Supabase dashboard (Authentication, then Users, then the user's MFA factors),
   then signs in and sets up a new one.</p></details>`;
 
-export function mfaChallenge(factors: Authenticator[], message: string, thenPassword = false) {
+export function mfaChallenge(factors: Authenticator[], message: string, thenPassword = false, next = '') {
   const choose = factors.length > 1
     ? `<label>Authenticator <select name="factor">${factors.map((f) => `<option value="${e(f.id)}">${e(f.friendly_name || 'Authenticator')}</option>`).join('')}</select></label>`
     : `<input type="hidden" name="factor" value="${e(factors[0]?.id ?? '')}">`;
   return page('Two-factor sign-in', `<section class="auth-panel"><h1>Two-factor sign-in</h1>${notice(message, !!message)}
     <p>Enter the code from your authenticator app.</p>
-    <form action="/auth/mfa/verify" method="post" class="stack">${choose}${thenPassword ? '<input type="hidden" name="then" value="password">' : ''}
+    <form action="/auth/mfa/verify" method="post" class="stack">${choose}${thenPassword ? '<input type="hidden" name="then" value="password">' : nextField(next)}
     ${codeField}<button class="button">Verify</button></form>
     ${recoveryHelp}${signOut}</section>`);
 }
 
-export function mfaEnroll(factorId: string, qr: string, secret: string, required: boolean, message: string) {
+export function mfaEnroll(factorId: string, qr: string, secret: string, required: boolean, message: string, next = '') {
   return page('Set up two-factor', `<section class="auth-panel"><h1>Set up two-factor sign-in</h1>${notice(message, !!message)}
     ${required ? '<p>The owner account needs an authenticator app before it can open the collection.</p>' : ''}
     <ol><li>Open an authenticator app (eg: 1Password, Google Authenticator, Authy).</li>
     <li>Scan this code, or enter the key by hand.</li><li>Enter the six-digit code it shows.</li></ol>
     <img class="mfa-qr" src="${e(qr)}" alt="QR code for your authenticator app" width="200" height="200">
     <p>Key: <code class="mfa-secret">${e(secret)}</code></p>
-    <form action="/auth/mfa/verify" method="post" class="stack"><input type="hidden" name="factor" value="${e(factorId)}">
+    <form action="/auth/mfa/verify" method="post" class="stack"><input type="hidden" name="factor" value="${e(factorId)}">${nextField(next)}
     ${codeField}<button class="button">Turn on two-factor</button></form>
     <p class="muted">Add a second authenticator later, on another device, as a backup.</p>
     ${required ? signOut : '<p><a href="/mfa">Cancel</a></p>'}</section>`);
@@ -523,4 +525,19 @@ export function searchPage(q: string, hits: SearchHit[]) {
   <form action="/search" role="search" class="inline-actions"><label>Search <input type="search" name="q" value="${e(q)}" maxlength="200" autofocus></label>
     <button class="button secondary">Search</button></form>
   ${q.length >= 2 ? results || `<p class="muted">No matches for “${e(q)}”.</p>` : '<p class="muted">Type at least two characters.</p>'}`;
+}
+
+export function consentPage(authorizationId: string, client: { name: string; uri?: string }, member: Member) {
+  const site = /^https:\/\//.test(client.uri ?? '') ? ` (<a href="${e(client.uri)}" rel="noopener noreferrer">${e(client.uri)}</a>)` : '';
+  const id = `<input type="hidden" name="authorization_id" value="${e(authorizationId)}">`;
+  return page('Allow access', `<section class="auth-panel"><h1>Allow access</h1>
+    <p><strong>${e(client.name || 'An app')}</strong>${site} wants to use Zeit Safe as ${e(member.email)}.</p>
+    <ul><li>It can read the categories, items and journal you can see.</li>
+    <li>It can add journal entries, links and tags where you can edit.</li>
+    <li>It can't delete anything, or change items, categories or sharing.</li></ul>
+    <p class="muted">Remove access any time from the app's connector settings.</p>
+    <div class="inline-actions">
+    <form method="post" action="/oauth/consent">${id}<input type="hidden" name="decision" value="approve"><button class="button">Allow</button></form>
+    <form method="post" action="/oauth/consent">${id}<input type="hidden" name="decision" value="deny"><button class="button secondary">Deny</button></form>
+    </div></section>`, member);
 }

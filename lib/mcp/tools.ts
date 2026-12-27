@@ -1,0 +1,334 @@
+import type { McpServer } from '@modelcontextprotocol/server';
+import { z } from 'zod';
+import { databaseForToken } from '../http.ts';
+import type { Database } from '../http.ts';
+import { displayFieldValue } from '../model.ts';
+import type { CategoryField, ItemValue, Member } from '../model.ts';
+import type { McpAuth } from './auth.ts';
+
+export const MAX_ENTRY = 12000;
+const uuid = z.guid();
+const text = (max: number) => z.string().max(max).refine((s) => s.trim() !== '', 'Write something first.');
+
+const source = z.object({
+  kind: z.literal('plaud'),
+  recording_id: z.string().min(1).max(64).describe('Plaud file id, such as f_… or of_…'),
+  recorded_at: z.string().datetime({ offset: true }).describe('Plaud start_at'),
+  duration_ms: z.number().int().nonnegative().optional(),
+  title: z.string().max(255).optional().describe('Recording name, shown as the source label'),
+}).optional().describe('Where the text came from. With a source, repeating the call never makes a second copy.');
+
+export const schemas = {
+  none: z.object({}),
+  tagsList: z.object({ category_id: uuid.optional() }),
+  search: z.object({
+    query: z.string().min(2).max(200),
+    kinds: z.array(z.enum(['item', 'journal', 'tag'])).optional(),
+    category_id: uuid.optional(),
+    limit: z.number().int().min(1).max(25).default(10),
+  }),
+  find: z.object({
+    query: z.string().min(2).max(200),
+    category_id: uuid.optional(),
+    tags: z.array(z.string().max(40)).max(10).optional().describe('Only items carrying all of these tags'),
+    limit: z.number().int().min(1).max(25).default(10),
+  }),
+  item: z.object({ item_id: uuid }),
+  entries: z.object({
+    item_id: uuid,
+    limit: z.number().int().min(1).max(50).default(10),
+    before: z.string().datetime({ offset: true }).optional().describe('Only entries dated before this'),
+  }),
+  entry: z.object({ entry_id: uuid }),
+  create: z.object({
+    item_id: uuid,
+    body: text(MAX_ENTRY).describe('Markdown, at most 12,000 characters'),
+    source,
+    entry_date: z.string().datetime({ offset: true }).optional().describe('Defaults to the recording start, else now'),
+  }),
+  append: z.object({ entry_id: uuid, text: text(MAX_ENTRY), source }),
+  tags: z.object({ item_id: uuid, tags: z.array(z.string().min(1).max(40)).min(1).max(10) }),
+  link: z.object({
+    entry_id: uuid,
+    url: z.string().max(2000).regex(/^https?:\/\/\S+$/i, 'Use an http or https address.'),
+    label: z.string().max(200).optional(),
+  }),
+};
+
+export const appendFits = (current: string, addition: string) => current.length + 2 + addition.length <= MAX_ENTRY;
+
+export function plainSnippet(html: string) {
+  return html.replace(/<\/?mark>/g, '**').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+}
+
+export const itemLink = (origin: string, category: string, item: string) => `${origin}/c/${category}/${item}#journal`;
+export const entryLink = (origin: string, category: string, item: string, entry: string) => `${origin}/c/${category}/${item}#entry-${entry}`;
+
+class ToolError extends Error {}
+
+// Readable message for a failed Supabase call. RLS refusals arrive as 42501.
+function check<T>(result: { data: T; error: { code?: string; message: string } | null }, what: string): T {
+  if (!result.error) return result.data;
+  const code = result.error.code ?? '';
+  if (code === '42501') throw new ToolError(`You don't have edit access for ${what}.`);
+  if (code === '22001') throw new ToolError('Entries are limited to 12,000 characters.');
+  if (code === 'P0002') throw new ToolError('That entry is not on this item.');
+  if (code === '22023') throw new ToolError(result.error.message);
+  throw new ToolError(`Couldn't ${what}. Try again.`);
+}
+
+type Ctx = { db: Database; member: Member; origin: string };
+type Snapshot = Record<string, unknown> | unknown[];
+
+const json = (value: Snapshot) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }] });
+
+async function itemRow(db: Database, id: string) {
+  const row = check(await db.from('items').select('id, title, category_id, categories(name)').eq('id', id).maybeSingle(), 'read that item') as
+    { id: string; title: string; category_id: string; categories: { name: string } | null } | null;
+  if (!row) throw new ToolError('No item with that id is visible to you.');
+  return row;
+}
+
+async function entryRow(db: Database, id: string) {
+  const row = check(await db.from('journal_entries').select('id, item_id, body, created_at, author_email, items(category_id, title)')
+    .eq('id', id).maybeSingle(), 'read that entry') as
+    { id: string; item_id: string; body: string; created_at: string; author_email: string; items: { category_id: string; title: string } | null } | null;
+  if (!row || !row.items) throw new ToolError('No journal entry with that id is visible to you.');
+  return row;
+}
+
+async function tagsOf(db: Database, itemIds: string[]) {
+  const byItem = new Map<string, string[]>();
+  if (!itemIds.length) return byItem;
+  const rows = check(await db.from('item_tags').select('item_id, tags(name)').in('item_id', itemIds), 'read tags') as
+    unknown as { item_id: string; tags: { name: string } | null }[];
+  for (const r of rows ?? []) if (r.tags) byItem.set(r.item_id, [...(byItem.get(r.item_id) ?? []), r.tags.name].sort());
+  return byItem;
+}
+
+type SourceRow = { entry_id: string; item_id: string; kind: string; ref: string; recorded_at: string | null; title: string | null };
+
+async function sourcesOf(db: Database, entryIds: string[]) {
+  if (!entryIds.length) return [] as SourceRow[];
+  return (check(await db.from('journal_sources').select('entry_id, item_id, kind, ref, recorded_at, title').in('entry_id', entryIds), 'read sources') ?? []) as SourceRow[];
+}
+
+const excerpt = (body: string) => (body.length > 300 ? `${body.slice(0, 300)}…` : body);
+
+async function searchHits(ctx: Ctx, args: { query: string; kinds?: string[]; category_id?: string; limit: number }) {
+  return (check(await ctx.db.rpc('search_collection', {
+    q: args.query, kinds: args.kinds ?? null, category_id: args.category_id ?? null, max: args.limit,
+  }), 'search') ?? []) as { kind: string; item_id: string; entry_id: string | null; tag_id: string | null;
+    category_id: string; category_name: string; title: string; snippet: string }[];
+}
+
+// Values of the fields people usually ask about, matched by label.
+async function summaryFields(db: Database, itemIds: string[]) {
+  const out = new Map<string, Record<string, string>>();
+  if (!itemIds.length) return out;
+  const values = (check(await db.from('item_values').select('item_id, value_text, category_fields!inner(label)').in('item_id', itemIds)
+    .not('value_text', 'is', null), 'read item details') ?? []) as unknown as { item_id: string; value_text: string; category_fields: { label: string } }[];
+  for (const v of values) {
+    const key = v.category_fields.label.toLowerCase().replace(/\s+number$/, '');
+    if (!['manufacturer', 'brand', 'model', 'reference', 'ref'].includes(key)) continue;
+    const name = key === 'brand' ? 'manufacturer' : key === 'ref' ? 'reference' : key;
+    out.set(v.item_id, { ...(out.get(v.item_id) ?? {}), [name]: v.value_text });
+  }
+  return out;
+}
+
+const tools = {
+  async list_categories(ctx: Ctx) {
+    const rows = (check(await ctx.db.from('categories').select('id, name').order('position'), 'list categories') ?? []) as { id: string; name: string }[];
+    return rows.map((c) => ({ id: c.id, name: c.name, role: ctx.member.role === 'owner' ? 'owner' : ctx.member.access[c.id] ?? 'viewer' }));
+  },
+
+  async list_tags(ctx: Ctx, { category_id }: z.infer<typeof schemas.tagsList>) {
+    let query = ctx.db.from('item_tags').select('tag_id, tags(name), items!inner(category_id)');
+    if (category_id) query = query.eq('items.category_id', category_id);
+    const rows = (check(await query, 'list tags') ?? []) as unknown as { tag_id: string; tags: { name: string } | null }[];
+    const counts = new Map<string, number>();
+    for (const r of rows) if (r.tags) counts.set(r.tags.name, (counts.get(r.tags.name) ?? 0) + 1);
+    return [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([name, items]) => ({ name, items }));
+  },
+
+  async search_collection(ctx: Ctx, args: z.infer<typeof schemas.search>) {
+    return (await searchHits(ctx, args)).map((h) => ({
+      kind: h.kind, item_id: h.item_id, item: h.title, category: h.category_name,
+      ...(h.entry_id ? { entry_id: h.entry_id } : {}), snippet: plainSnippet(h.snippet),
+      link: h.entry_id ? entryLink(ctx.origin, h.category_id, h.item_id, h.entry_id) : itemLink(ctx.origin, h.category_id, h.item_id),
+    }));
+  },
+
+  async find_items(ctx: Ctx, args: z.infer<typeof schemas.find>) {
+    const hits = await searchHits(ctx, { query: args.query, kinds: ['item'], category_id: args.category_id, limit: args.tags?.length ? 50 : args.limit });
+    const seen = new Map<string, (typeof hits)[number]>();
+    for (const h of hits) if (!seen.has(h.item_id)) seen.set(h.item_id, h);
+    const ids = [...seen.keys()];
+    const [tags, fields] = await Promise.all([tagsOf(ctx.db, ids), summaryFields(ctx.db, ids)]);
+    const wanted = (args.tags ?? []).map((t) => t.trim().toLowerCase());
+    return ids.filter((id) => wanted.every((t) => (tags.get(id) ?? []).some((n) => n.toLowerCase() === t)))
+      .slice(0, args.limit).map((id) => {
+        const h = seen.get(id)!;
+        return { item_id: id, category_id: h.category_id, category: h.category_name, title: h.title,
+          ...fields.get(id), tags: tags.get(id) ?? [], link: itemLink(ctx.origin, h.category_id, id) };
+      });
+  },
+
+  async get_item(ctx: Ctx, { item_id }: z.infer<typeof schemas.item>) {
+    const item = await itemRow(ctx.db, item_id);
+    const [fields, values, tags, entries] = await Promise.all([
+      ctx.db.from('category_fields').select('*').eq('category_id', item.category_id).order('position'),
+      ctx.db.from('item_values').select('*').eq('item_id', item_id),
+      tagsOf(ctx.db, [item_id]),
+      ctx.db.from('journal_entries').select('id, created_at, author_email, body', { count: 'exact' }).eq('item_id', item_id)
+        .order('created_at', { ascending: false }).limit(3),
+    ]);
+    const byField = new Map(((check(values, 'read item details') ?? []) as ItemValue[]).map((v) => [v.field_id, v]));
+    const details = Object.fromEntries(((check(fields, 'read item details') ?? []) as CategoryField[])
+      .map((f) => [f.label, displayFieldValue(f, byField.get(f.id))]).filter(([, v]) => v !== ''));
+    const recent = (check(entries, 'read the journal') ?? []) as { id: string; created_at: string; author_email: string; body: string }[];
+    return { item_id, title: item.title, category_id: item.category_id, category: item.categories?.name ?? '', details,
+      tags: tags.get(item_id) ?? [], journal_entries: entries.count ?? recent.length,
+      newest_entries: recent.map((e) => ({ entry_id: e.id, date: e.created_at, author: e.author_email, excerpt: excerpt(e.body) })),
+      link: itemLink(ctx.origin, item.category_id, item_id) };
+  },
+
+  async list_journal_entries(ctx: Ctx, { item_id, limit, before }: z.infer<typeof schemas.entries>) {
+    const item = await itemRow(ctx.db, item_id);
+    let query = ctx.db.from('journal_entries').select('id, created_at, author_email, body').eq('item_id', item_id)
+      .order('created_at', { ascending: false }).limit(limit);
+    if (before) query = query.lt('created_at', before);
+    const rows = (check(await query, 'read the journal') ?? []) as { id: string; created_at: string; author_email: string; body: string }[];
+    const sources = await sourcesOf(ctx.db, rows.map((r) => r.id));
+    return rows.map((r) => ({ entry_id: r.id, date: r.created_at, author: r.author_email, excerpt: excerpt(r.body),
+      sources: sources.filter((s) => s.entry_id === r.id).map((s) => ({ kind: s.kind, recording_id: s.ref, recorded_at: s.recorded_at, title: s.title })),
+      link: entryLink(ctx.origin, item.category_id, item_id, r.id) }));
+  },
+
+  async read_journal_entry(ctx: Ctx, { entry_id }: z.infer<typeof schemas.entry>) {
+    const entry = await entryRow(ctx.db, entry_id);
+    const sources = await sourcesOf(ctx.db, [entry_id]);
+    // Other visible items filed from the same recording.
+    const siblings = sources.length ? (check(await ctx.db.from('journal_sources').select('kind, ref, item_id, entry_id, items(title, category_id)')
+      .in('ref', sources.map((s) => s.ref)).neq('item_id', entry.item_id), 'read sources') ?? []) as unknown as
+      { kind: string; ref: string; item_id: string; entry_id: string; items: { title: string; category_id: string } | null }[] : [];
+    const attachments = (check(await ctx.db.from('attachments').select('id, url, label, filename').eq('entry_id', entry_id), 'read attachments') ?? []) as
+      { id: string; url: string | null; label: string | null; filename: string | null }[];
+    return { entry_id, item_id: entry.item_id, item: entry.items!.title, date: entry.created_at, author: entry.author_email, body: entry.body,
+      sources: sources.map((s) => ({ kind: s.kind, recording_id: s.ref, recorded_at: s.recorded_at, title: s.title,
+        also_filed_on: siblings.filter((o) => o.kind === s.kind && o.ref === s.ref && o.items).map((o) => ({
+          item_id: o.item_id, item: o.items!.title, entry_id: o.entry_id, link: entryLink(ctx.origin, o.items!.category_id, o.item_id, o.entry_id) })) })),
+      links: attachments.filter((a) => a.url).map((a) => ({ url: a.url, label: a.label })),
+      files: attachments.filter((a) => a.filename).map((a) => a.filename),
+      link: entryLink(ctx.origin, entry.items!.category_id, entry.item_id, entry_id) };
+  },
+
+  async create_journal_entry(ctx: Ctx, { item_id, body, source: s, entry_date }: z.infer<typeof schemas.create>) {
+    const item = await itemRow(ctx.db, item_id);
+    const rows = check(await ctx.db.rpc('add_journal_text', {
+      p_item_id: item_id, p_entry_id: null, p_text: body, p_kind: s?.kind ?? null, p_ref: s?.recording_id ?? null,
+      p_recorded_at: s?.recorded_at ?? null, p_title: s?.title ?? null, p_entry_date: entry_date ?? null,
+    }), `this item's journal`) as { entry_id: string; changed: boolean }[];
+    const [row] = rows;
+    return { entry_id: row.entry_id, created: row.changed, link: entryLink(ctx.origin, item.category_id, item_id, row.entry_id),
+      ...(row.changed ? {} : { note: 'This recording was already filed on this item; returned the existing entry.' }) };
+  },
+
+  async append_to_journal_entry(ctx: Ctx, { entry_id, text: addition, source: s }: z.infer<typeof schemas.append>) {
+    const entry = await entryRow(ctx.db, entry_id);
+    if (!appendFits(entry.body, addition)) {
+      throw new ToolError(`That would make the entry ${entry.body.length + 2 + addition.length} characters; the limit is 12,000. Create a new entry instead.`);
+    }
+    const rows = check(await ctx.db.rpc('add_journal_text', {
+      p_item_id: entry.item_id, p_entry_id: entry_id, p_text: addition, p_kind: s?.kind ?? null, p_ref: s?.recording_id ?? null,
+      p_recorded_at: s?.recorded_at ?? null, p_title: s?.title ?? null,
+    }), `this item's journal`) as { entry_id: string; changed: boolean }[];
+    const after = await entryRow(ctx.db, rows[0].entry_id);
+    return { entry_id: rows[0].entry_id, appended: rows[0].changed, length: after.body.length,
+      link: entryLink(ctx.origin, entry.items!.category_id, entry.item_id, rows[0].entry_id),
+      ...(rows[0].changed ? {} : { note: 'This recording was already filed on this item; nothing was added.' }) };
+  },
+
+  async add_item_tags(ctx: Ctx, { item_id, tags }: z.infer<typeof schemas.tags>) {
+    await itemRow(ctx.db, item_id);
+    const rows = (check(await ctx.db.rpc('add_item_tags', { p_item_id: item_id, p_names: tags }), 'tag this item') ?? []) as
+      { name: string; created: boolean }[];
+    const now = await tagsOf(ctx.db, [item_id]);
+    return { item_id, tags: now.get(item_id) ?? [], new_tags: rows.filter((r) => r.created).map((r) => r.name) };
+  },
+
+  async add_journal_link(ctx: Ctx, { entry_id, url, label }: z.infer<typeof schemas.link>) {
+    const entry = await entryRow(ctx.db, entry_id);
+    const row = check(await ctx.db.from('attachments').insert({ item_id: entry.item_id, entry_id, url, label: label ?? null })
+      .select('id').single(), 'add a link to this entry') as { id: string };
+    return { attachment_id: row.id, link: entryLink(ctx.origin, entry.items!.category_id, entry.item_id, entry_id) };
+  },
+};
+
+const read = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+const write = (idempotent: boolean) => ({ readOnlyHint: false, destructiveHint: false, idempotentHint: idempotent, openWorldHint: false });
+
+const definitions: { name: keyof typeof tools; title: string; description: string; input: z.ZodObject; annotations: object }[] = [
+  { name: 'list_categories', title: 'List categories', input: schemas.none, annotations: read,
+    description: 'Categories you can see, with your role in each (owner, editor, viewer).' },
+  { name: 'list_tags', title: 'List tags', input: schemas.tagsList, annotations: read,
+    description: 'Tags on items you can see, with how many items carry each. Optionally for one category.' },
+  { name: 'search_collection', title: 'Search the collection', input: schemas.search, annotations: read,
+    description: 'Search item titles, field values (eg: a partial reference like "311.30"), journal entries and tags. '
+      + 'Use when a name does not match a title, for example a nickname kept in a tag or mentioned in an older entry.' },
+  { name: 'find_items', title: 'Find items', input: schemas.find, annotations: read,
+    description: 'Find items by title or field values, optionally only those carrying given tags. '
+      + 'If more than one item matches, list them and ask which one is meant before writing anything.' },
+  { name: 'get_item', title: 'Get an item', input: schemas.item, annotations: read,
+    description: 'An item with its field values, tags, journal entry count and newest three entries.' },
+  { name: 'list_journal_entries', title: 'List journal entries', input: schemas.entries, annotations: read,
+    description: 'Journal entries for an item, newest first, with the first 300 characters and their sources.' },
+  { name: 'read_journal_entry', title: 'Read a journal entry', input: schemas.entry, annotations: read,
+    description: 'The full markdown of one entry, its sources (with other items filed from the same recording) and its links and files.' },
+  { name: 'create_journal_entry', title: 'Create a journal entry', input: schemas.create, annotations: write(true),
+    description: 'Add a markdown entry to one item\'s journal (at most 12,000 characters). Write a summary in the owner\'s voice, '
+      + 'not a raw transcript, and put the recording\'s date in the first line. When a recording covers several watches, '
+      + 'file one entry per watch holding only what was said about that watch, with the same source on each; end each with '
+      + '"Also discussed:" and full https links to the other watches. Show the drafts and get a go-ahead first unless told to '
+      + 'just write. Pass source for Plaud recordings: repeating the call returns the existing entry with created false.' },
+  { name: 'append_to_journal_entry', title: 'Append to a journal entry', input: schemas.append, annotations: write(true),
+    description: 'Add text to the end of an existing entry, after a blank line. Refuses to grow an entry past 12,000 characters. '
+      + 'With a source, repeating the call adds nothing.' },
+  { name: 'add_item_tags', title: 'Tag an item', input: schemas.tags, annotations: write(true),
+    description: 'Add up to 10 tags to an item. Existing tags are reused, matching names without regard to case. Tags cannot be removed or renamed here.' },
+  { name: 'add_journal_link', title: 'Add a link to an entry', input: schemas.link, annotations: write(false),
+    description: 'Attach an http or https link, with an optional label, to a journal entry.' },
+];
+
+function origin() {
+  return new URL(process.env.APP_ORIGIN || 'http://localhost:3000').origin;
+}
+
+export function registerZeitSafeTools(server: McpServer) {
+  for (const def of definitions) {
+    server.registerTool(def.name, { title: def.title, description: def.description, inputSchema: def.input, annotations: def.annotations },
+      async (args: Record<string, unknown>, ctx: { http?: { authInfo?: unknown } }) => {
+        const auth = ctx.http?.authInfo as McpAuth | undefined;
+        if (!auth) return { isError: true, content: [{ type: 'text' as const, text: 'Not signed in.' }] };
+        const started = Date.now();
+        try {
+          const run = tools[def.name] as (c: Ctx, a: Record<string, unknown>) => Promise<Snapshot>;
+          const result = await run({ db: databaseForToken(auth.token), member: auth.extra.member, origin: origin() }, args);
+          console.info(JSON.stringify({ mcp: def.name, user: auth.extra.userId, client: auth.clientId, ok: true, ms: Date.now() - started }));
+          return json(result);
+        } catch (error) {
+          const message = error instanceof ToolError ? error.message : 'Something went wrong. Try again.';
+          if (!(error instanceof ToolError)) console.error(error);
+          console.info(JSON.stringify({ mcp: def.name, user: auth.extra.userId, client: auth.clientId, ok: false, ms: Date.now() - started }));
+          return { isError: true, content: [{ type: 'text' as const, text: message }] };
+        }
+      });
+  }
+}
+
+export const toolNames = definitions.map((d) => d.name);
+
+export const instructions = 'Zeit Safe is a private watch and jewelry collection. Items live in categories; each item has a markdown journal. '
+  + 'To file a recording: find the item with find_items (or search_collection for nicknames), confirm the match when there is more '
+  + 'than one, draft the entry, then create_journal_entry with the recording as source. One entry per watch.';

@@ -17,6 +17,16 @@ export type CategoryField = {
 };
 export type Item = { id: string; category_id: string; title: string; created_at: string };
 export type Tag = { id: string; name: string };
+
+// Who may connect Claude (the MCP connector): the owner, or a member who can edit somewhere.
+export function canConnect(member: Member) {
+  return member.role === 'owner' || Object.values(member.access ?? {}).includes('editor');
+}
+
+// A return path for after sign-in: same origin only, no scheme, no "//" or backslash.
+export function safeNext(raw: unknown) {
+  return typeof raw === 'string' && raw.length <= 2000 && /^\/(?![/])[\x21-\x5b\x5d-\x7e]*$/.test(raw) ? raw : '';
+}
 export type ItemValue = {
   item_id?: string; field_id: string;
   value_text?: string | null; value_number?: string | null; value_date?: string | null;

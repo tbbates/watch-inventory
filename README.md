@@ -55,6 +55,15 @@ The owner signs in, creates an access invitation for each recipient's email and 
 
 Sign-up is by invitation only. Once the owner exists, the database refuses any new Auth user, including one added in the Supabase dashboard, whose email has no pending invitation. On first sign-in the owner must set up an authenticator app (TOTP), and owner rights then need a two-factor session. Members can turn two-factor on under **Two-factor**. Add a second authenticator as a backup. If every authenticator is lost, delete the user's MFA factor in the Supabase dashboard under **Authentication → Users**, then sign in and set up a new one.
 
+## Claude connector (MCP)
+
+`/mcp` is a Model Context Protocol server for Claude. It signs in through Supabase Auth's OAuth 2.1 server; the consent page is `/oauth/consent`.
+
+- In Supabase, under **Authentication → OAuth Server**, turn the server on, set the authorization path to `/oauth/consent` and allow dynamic client registration. The Site URL must be `APP_ORIGIN`. `supabase/config.jsonc` mirrors this for local work.
+- In Claude, add a custom connector with the URL `APP_ORIGIN/mcp` and sign in. The owner and members with edit access to a category can connect; the consent page needs full two-factor sign-in.
+- Tokens issued to connected apps can read what the member can see and add journal entries, journal links and tags. The database refuses every delete and every other edit for those tokens, even if they call Supabase directly.
+- The owner's token gets owner rights only for an app approved on the consent page. Remove access in Claude's connector settings or by revoking the grant in Supabase.
+
 ## Production release
 
 1. Provision the production Supabase project. Use its project reference for migrations and its matching API URL and publishable key for the app. Keep the SQL migrations under `supabase/migrations/`. The workflow runs `supabase db push --remote="$SUPABASE_PROJECT_REF" --yes` with the Supabase CLI. See [Supabase hosted CLI targets](https://supabase.com/docs/guides/local-development/local-and-hosted-projects).
