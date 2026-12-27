@@ -15,7 +15,14 @@ export type CategoryField = {
   id: string; category_id: string; label: string; field_type: FieldType;
   options: string[] | null; position: number; required: boolean;
 };
-export type Item = { id: string; category_id: string; title: string; created_at: string };
+export type Item = {
+  id: string; category_id: string; title: string; created_at: string;
+  next_service_due?: string | null; warranty_ends?: string | null;
+};
+export type ServiceRecord = {
+  id: string; item_id: string; serviced_on: string; serviced_by: string | null; cost: string | number | null;
+  currency: string | null; work_done: string; accuracy_spd: string | number | null; created_at: string;
+};
 export type Tag = { id: string; name: string };
 
 // Insurance report: the fields an insurer asks for, by label, in this order.
@@ -95,6 +102,62 @@ export function valueTotals(itemIds: string[], purchases: Map<string, Price>, cu
   summary.rows = [...cents].sort(([a], [b]) => a.localeCompare(b))
     .map(([currency, r]) => ({ currency, value: r.value / 100, gain: r.gain === null ? null : r.gain / 100 }));
   return summary;
+}
+
+const isoDate = (raw: string) => {
+  const date = new Date(raw);
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) && !Number.isNaN(+date) && date.toISOString().slice(0, 10) === raw;
+};
+
+export function serviceFromForm(form: FormData, today = new Date().toISOString().slice(0, 10)) {
+  const serviced_on = value(form, 'serviced_on', 10);
+  if (!isoDate(serviced_on) || serviced_on > today) throw new InputError('Enter a valid service date, today or earlier.');
+  const work_done = value(form, 'work_done', 4000);
+  if (!work_done) throw new InputError('Describe the work done.');
+  const cost = value(form, 'cost', 20);
+  const currency = cost ? value(form, 'currency', 3).toUpperCase() : '';
+  if (cost && (!/^\d{1,10}(\.\d{1,2})?$/.test(cost) || !/^[A-Z]{3}$/.test(currency))) {
+    throw new InputError('Enter a cost and a three-letter currency, or leave the cost empty.');
+  }
+  const accuracy = value(form, 'accuracy_spd', 10);
+  if (accuracy && !/^[+-]?\d{1,3}(\.\d)?$/.test(accuracy)) throw new InputError('Enter accuracy as seconds per day, eg: +2.5.');
+  return {
+    serviced_on, serviced_by: value(form, 'serviced_by', 160) || null, cost: cost || null, currency: currency || null,
+    work_done, accuracy_spd: accuracy ? accuracy.replace(/^\+/, '') : null,
+  };
+}
+
+export function serviceDatesFromForm(form: FormData) {
+  const date = (key: string, label: string) => {
+    const raw = value(form, key, 10);
+    if (raw && !isoDate(raw)) throw new InputError(`Enter a valid ${label}.`);
+    return raw || null;
+  };
+  return { next_service_due: date('next_service_due', 'next service date'), warranty_ends: date('warranty_ends', 'warranty end date') };
+}
+
+export type DueRow = { item: Item; kind: 'service' | 'warranty'; due_on: string; overdue: boolean };
+
+const shiftDays = (date: string, days: number) => new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10);
+
+// Service due within 60 days or overdue; warranty ending within 60 days or ended in the last 30.
+export function dueSoon(items: Item[], today: string): DueRow[] {
+  const ahead = shiftDays(today, 60);
+  const back = shiftDays(today, -30);
+  const rows: DueRow[] = [];
+  for (const item of items) {
+    const service = item.next_service_due;
+    const warranty = item.warranty_ends;
+    if (service && service <= ahead) rows.push({ item, kind: 'service', due_on: service, overdue: service < today });
+    if (warranty && warranty <= ahead && warranty >= back) rows.push({ item, kind: 'warranty', due_on: warranty, overdue: warranty < today });
+  }
+  return rows.sort((a, b) => a.due_on.localeCompare(b.due_on) || a.item.title.localeCompare(b.item.title));
+}
+
+export function dueText(kind: string, due_on: string, overdue: boolean) {
+  const when = dateLabel(due_on);
+  if (kind === 'service') return overdue ? `Service overdue since ${when}` : `Service due ${when}`;
+  return overdue ? `Warranty ended ${when}` : `Warranty ends ${when}`;
 }
 
 export function valuationFromForm(form: FormData, today = new Date().toISOString().slice(0, 10)) {

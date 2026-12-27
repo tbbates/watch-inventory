@@ -466,3 +466,72 @@ test('report cover shows current value totals', async () => {
   assert.match(html, /<dt>Current value \(USD\)<\/dt><dd>USD\s2,500\.00<\/dd>/);
   assert.match(html, /1 item counted at purchase price/);
 });
+
+test('serviceFromForm: date, shop, cost with currency, work, accuracy', async () => {
+  const { serviceFromForm } = await import('../lib/model.ts');
+  const form = (over: Record<string, string>) => {
+    const f = new FormData();
+    const base = { serviced_on: '2026-12-01', serviced_by: ' Rolex Dallas ', cost: '450', currency: 'usd', work_done: ' Overhaul ', accuracy_spd: '+2.5' };
+    for (const [k, v] of Object.entries({ ...base, ...over })) f.set(k, v);
+    return f;
+  };
+  assert.deepEqual(serviceFromForm(form({}), '2026-12-27'), {
+    serviced_on: '2026-12-01', serviced_by: 'Rolex Dallas', cost: '450', currency: 'USD', work_done: 'Overhaul', accuracy_spd: '2.5',
+  });
+  assert.deepEqual(serviceFromForm(form({ serviced_by: '', cost: '', accuracy_spd: '-1' }), '2026-12-27'),
+    { serviced_on: '2026-12-01', serviced_by: null, cost: null, currency: null, work_done: 'Overhaul', accuracy_spd: '-1' });
+  const bad: Record<string, string>[] = [{ serviced_on: '2026-12-28' }, { serviced_on: 'x' }, { work_done: '' }, { cost: '-5' },
+    { currency: 'US' }, { accuracy_spd: '1.25' }, { accuracy_spd: 'fast' }];
+  for (const over of bad) assert.throws(() => serviceFromForm(form(over), '2026-12-27'), JSON.stringify(over));
+});
+
+test('serviceDatesFromForm: optional valid dates', async () => {
+  const { serviceDatesFromForm } = await import('../lib/model.ts');
+  const f = new FormData(); f.set('next_service_due', '2030-01-01'); f.set('warranty_ends', '');
+  assert.deepEqual(serviceDatesFromForm(f), { next_service_due: '2030-01-01', warranty_ends: null });
+  const bad = new FormData(); bad.set('warranty_ends', '2030-02-30');
+  assert.throws(() => serviceDatesFromForm(bad));
+});
+
+test('dueSoon: overdue service stays, warranty window is 30 back to 60 ahead', async () => {
+  const { dueSoon } = await import('../lib/model.ts');
+  const item = (id: string, next_service_due: string | null, warranty_ends: string | null) =>
+    ({ id, category_id: 'A', title: id, created_at: '', next_service_due, warranty_ends });
+  const rows = dueSoon([item('old', '2025-01-01', '2026-11-01'), item('soon', '2027-02-20', '2026-12-01'),
+    item('far', '2027-03-01', '2027-03-01')], '2026-12-27');
+  assert.deepEqual(rows.map((r) => `${r.item.id}:${r.kind}:${r.due_on}:${r.overdue}`),
+    ['old:service:2025-01-01:true', 'soon:warranty:2026-12-01:true', 'soon:service:2027-02-20:false']);
+});
+
+const editorA = { user_id: 'm', email: 'm', role: 'member', access: { A: 'editor' } } as any;
+
+test('item Service section: dates, records, editor forms only', async () => {
+  const { itemDetail } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'W', icon_path: null, icon_title: null, hide_name: false, position: 0 };
+  const item = { id: 'i', category_id: 'A', title: 'T', created_at: '', next_service_due: '2030-01-01', warranty_ends: null };
+  const records = [{ id: 's1', item_id: 'i', serviced_on: '2026-03-01', serviced_by: '<b>Shop</b>', cost: '450', currency: 'USD',
+    work_done: 'Full **service**', accuracy_spd: '2.5', created_at: '' }];
+  const edit = itemDetail(cat, [], item, [], [], [], [], editorA, '', [], [], [], records);
+  assert.match(edit, /<section class="section" id="service"><h2>Service<\/h2>/);
+  assert.match(edit, /Next service due[\s\S]*Jan 1, 2030/);
+  assert.match(edit, /Warranty ends[\s\S]*Not set/);
+  assert.match(edit, /&lt;b&gt;Shop&lt;\/b&gt;/);
+  assert.match(edit, /USD\s450\.00/);
+  assert.match(edit, /\+2\.5 s\/day/);
+  assert.match(edit, /action="\/c\/A\/i\/service\/dates"/);
+  assert.match(edit, /action="\/c\/A\/i\/service\/s1"/);
+  assert.match(edit, /action="\/c\/A\/i\/service\/s1\/delete"/);
+  assert.match(edit, /<form method="post" action="\/c\/A\/i\/service" class="stack">/);
+  const view = itemDetail(cat, [], item, [], [], [], [], member, '', [], [], [], records);
+  assert.match(view, /Full \*\*service\*\*|Full <strong>service<\/strong>/);
+  assert.doesNotMatch(view, /action="\/c\/A\/i\/service/);
+});
+
+test('collection home lists service and warranty dates due soon', async () => {
+  const { categoryGrid } = await import('../lib/views.ts');
+  const cats = [{ id: 'A', name: 'W', icon_path: null, icon_title: null, hide_name: false, position: 0 }];
+  const item = { id: 'i', category_id: 'A', title: 'Sub <1>', created_at: '' };
+  const html = categoryGrid(member, cats, undefined, [{ item, kind: 'service', due_on: '2026-12-01', overdue: true }]);
+  assert.match(html, /<h2>Due soon<\/h2>[\s\S]*href="\/c\/A\/i#service">Sub &lt;1&gt;<\/a>[\s\S]*Service overdue since Dec 1, 2026/);
+  assert.doesNotMatch(categoryGrid(member, cats), /Due soon/);
+});

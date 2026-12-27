@@ -13,6 +13,8 @@ import { reportGet } from '../../lib/report.ts';
 import { searchGet } from '../../lib/search.ts';
 import { itemTagPost, tagsGet, tagsPost } from '../../lib/tags.ts';
 import { itemValuationPost } from '../../lib/valuations.ts';
+import { itemServicePost } from '../../lib/service.ts';
+import { remindersGet } from '../../lib/reminders.ts';
 import { issuePage } from '../../lib/views.ts';
 
 export const runtime = 'nodejs';
@@ -36,6 +38,7 @@ export async function GET(request: Request) {
   try {
     if (url.pathname === '/favicon.ico') return new Response(null, { status: 204 });
     if (url.pathname === '/health') return Response.json({ status: 'ok' }, { headers: noCache });
+    if (url.pathname === '/cron/reminders') return await remindersGet(request);
     const auth = await authGet(request, url);
     if (auth) return auth;
 
@@ -102,6 +105,7 @@ export async function POST(request: Request) {
     if (section === 'c' && uuid(p1)) {
       if (p2 === 'attachments') return await attachmentPost(db, member, p1, null, p3 ?? '', p4 ?? '', form, url);
       if (uuid(p2) && p3 === 'attachments') return await attachmentPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form, url);
+      if (uuid(p2) && p3 === 'service') return await itemServicePost(db, member, p1, p2, p4 ?? '', p5 ?? '', form);
       if (uuid(p2) && p3 === 'valuations') return await itemValuationPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form);
       if (uuid(p2) && p3 === 'tags') return await itemTagPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form);
       if (uuid(p2) && p3 === 'upload') return await upload(db, member, 'item', p2, form);

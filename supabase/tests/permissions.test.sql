@@ -101,6 +101,11 @@ insert into public.item_valuations (id, item_id, amount, currency, as_of, source
   ('80000000-0000-0000-0000-0000000000b2', '10000000-0000-0000-0000-0000000000b2', 500, 'EUR', '2026-01-01', 'market', '00000000-0000-0000-0000-000000000001'),
   ('80000000-0000-0000-0000-0000000000c3', '10000000-0000-0000-0000-0000000000c3', 900, 'USD', '2026-01-01', 'market', '00000000-0000-0000-0000-000000000001');
 
+-- Service records: one on Beta, one on Gamma.
+insert into public.service_records (id, item_id, serviced_on, serviced_by, work_done, created_by) values
+  ('90000000-0000-0000-0000-0000000000b2', '10000000-0000-0000-0000-0000000000b2', '2026-01-01', 'Shop', 'Overhaul', '00000000-0000-0000-0000-000000000001'),
+  ('90000000-0000-0000-0000-0000000000c3', '10000000-0000-0000-0000-0000000000c3', '2026-01-01', 'Shop', 'Overhaul', '00000000-0000-0000-0000-000000000001');
+
 -- Invites: unconfirmed (no match), new (editor on Alpha).
 insert into public.collection_invites (email) values ('unconfirmed@example.test'), ('new@example.test');
 insert into public.invite_categories (email, category_id, role) values
@@ -123,6 +128,9 @@ select pg_temp.denied('select * from public.items', 'anonymous item reads');
 select pg_temp.denied('select * from public.journal_entries', 'anonymous journal reads');
 select pg_temp.denied('select * from public.member_categories', 'anonymous grant reads');
 select pg_temp.denied('select * from public.item_valuations', 'anonymous valuation reads');
+select pg_temp.denied('select * from public.service_records', 'anonymous service reads');
+select pg_temp.denied('select * from public.reminder_log', 'anonymous reminder log reads');
+select pg_temp.denied('select * from public.due_reminders()', 'anonymous due reminders');
 select pg_temp.denied('select * from public.item_current_valuations', 'anonymous current value reads');
 select pg_temp.denied('select public.claim_collection_invite()', 'anonymous invite claims');
 select pg_temp.denied($q$select public.set_item_cover('20000000-0000-0000-0000-000000000002')$q$, 'anonymous cover changes');
@@ -319,6 +327,36 @@ select pg_temp.check_permission(exists (select from public.item_valuations where
   'editor deletes Alpha valuations, viewer cannot delete Beta ones');
 set local role authenticated;
 
+-- Service as the member (editor on Alpha, viewer on Beta).
+select pg_temp.check_permission((select array_agg(id::text) from public.service_records) = array['90000000-0000-0000-0000-0000000000b2'],
+  'member sees service records in granted categories only');
+insert into public.service_records (item_id, serviced_on, serviced_by, cost, currency, work_done, accuracy_spd)
+  values ('10000000-0000-0000-0000-0000000000a1', '2026-02-01', 'Me', 120, 'USD', 'Gasket', -1.5);
+select pg_temp.check_permission((select created_by from public.service_records where work_done = 'Gasket')
+  = '00000000-0000-0000-0000-000000000002', 'editor adds a service record, credited to them');
+update public.service_records set work_done = 'Gasket and crystal' where work_done = 'Gasket';
+select pg_temp.check_permission(exists (select from public.service_records where work_done = 'Gasket and crystal'),
+  'editor edits a service record');
+update public.items set next_service_due = '2027-01-01', warranty_ends = '2028-01-01' where id = '10000000-0000-0000-0000-0000000000a1';
+select pg_temp.check_permission((select next_service_due = '2027-01-01' and warranty_ends = '2028-01-01' from public.items
+  where id = '10000000-0000-0000-0000-0000000000a1'), 'editor sets service and warranty dates');
+select pg_temp.denied($q$insert into public.service_records (item_id, serviced_on, work_done, created_by)
+  values ('10000000-0000-0000-0000-0000000000a1', '2026-01-01', 'x', '00000000-0000-0000-0000-000000000001')$q$, 'service created_by cannot be set');
+select pg_temp.denied($q$insert into public.service_records (item_id, serviced_on, work_done)
+  values ('10000000-0000-0000-0000-0000000000b2', '2026-01-01', 'x')$q$, 'viewer cannot add service records');
+select pg_temp.denied($q$insert into public.service_records (item_id, serviced_on, work_done)
+  values ('10000000-0000-0000-0000-0000000000c3', '2026-01-01', 'x')$q$, 'member cannot add service in ungranted categories');
+update public.service_records set work_done = 'changed' where id = '90000000-0000-0000-0000-0000000000b2';
+delete from public.service_records where id = '90000000-0000-0000-0000-0000000000b2';
+update public.items set next_service_due = '2027-01-01' where id = '10000000-0000-0000-0000-0000000000b2';
+select pg_temp.denied('select * from public.reminder_log', 'members cannot read the reminder log');
+select pg_temp.denied('select * from public.due_reminders()', 'members cannot list due reminders');
+reset role;
+select pg_temp.check_permission((select work_done = 'Overhaul' from public.service_records where id = '90000000-0000-0000-0000-0000000000b2')
+  and (select next_service_due is null from public.items where id = '10000000-0000-0000-0000-0000000000b2'),
+  'viewer cannot edit or delete Beta service records or dates');
+set local role authenticated;
+
 -- Viewer of Beta only: never sees tag names used only elsewhere.
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000003', 'viewer@example.test');
 select pg_temp.check_permission((select array_agg(name order by name) from public.tags) = array['shared'],
@@ -352,8 +390,9 @@ delete from public.tags where name = 'gamma-only';
 select pg_temp.check_permission(not exists (select from public.item_tags where tag_id = '60000000-0000-0000-0000-0000000000c3'),
   'owner deletes a tag and its uses');
 delete from public.items where id = '10000000-0000-0000-0000-0000000000c3';
-select pg_temp.check_permission(not exists (select from public.item_valuations where id = '80000000-0000-0000-0000-0000000000c3'),
-  'deleting an item removes its valuations');
+select pg_temp.check_permission(not exists (select from public.item_valuations where id = '80000000-0000-0000-0000-0000000000c3')
+  and not exists (select from public.service_records where id = '90000000-0000-0000-0000-0000000000c3'),
+  'deleting an item removes its valuations and service records');
 
 -- TAP output for supabase test db (pg_prove). An assertion raises on failure.
 -- Sign-up is by invitation only once the collection has members.

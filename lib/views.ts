@@ -1,5 +1,5 @@
-import { canEdit, dateLabel, displayFieldValue, escape as e, isImageName, money, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
-import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member, Post, Price, Tag, Valuation, ValueSummary } from './model.ts';
+import { canEdit, dateLabel, displayFieldValue, dueText, escape as e, isImageName, money, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
+import type { Attachment, Category, CategoryField, DueRow, Entry, Item, ItemPhoto, ItemValue, Member, Post, Price, ServiceRecord, Tag, Valuation, ValueSummary } from './model.ts';
 import { Marked } from 'marked';
 
 type Authenticator = { id: string; friendly_name?: string; created_at: string };
@@ -106,7 +106,14 @@ function valueTable(categories: Category[], totals?: CollectionTotals) {
     <p class="muted">Gain or loss compares current value with purchase price, for items valued in the currency they were bought in.${notes ? ` ${e(notes)}.` : ''}</p></section>`;
 }
 
-export function categoryGrid(member: Member, categories: Category[], totals?: CollectionTotals) {
+function dueSection(rows: DueRow[]) {
+  if (!rows.length) return '';
+  return `<section class="section"><h2>Due soon</h2><ul class="admin-list">${rows.map((r) => `<li>
+    <a href="/c/${e(r.item.category_id)}/${e(r.item.id)}#service">${e(r.item.title)}</a>
+    <span class="${r.overdue ? 'overdue' : 'muted'}">${e(dueText(r.kind, r.due_on, r.overdue))}</span></li>`).join('')}</ul></section>`;
+}
+
+export function categoryGrid(member: Member, categories: Category[], totals?: CollectionTotals, due: DueRow[] = []) {
   return `<div class="page-heading"><h1>My Collection</h1>
   <div class="inline-actions"><a class="button secondary" href="/report">Insurance report</a>
   ${member.role === 'owner' ? '<a class="button secondary" href="/categories">Manage categories</a>' : ''}</div></div>
@@ -117,7 +124,7 @@ export function categoryGrid(member: Member, categories: Category[], totals?: Co
     ${iconOnly ? '' : `<h2>${e(c.name)}</h2>`}</a>`;
   }).join('')}</div>` :
     `<div class="empty"><h2>No categories yet</h2>${member.role === 'owner' ? '<a class="button" href="/categories/new">Add a category</a>' : ''}</div>`}
-  ${valueTable(categories, totals)}`;
+  ${dueSection(due)}${valueTable(categories, totals)}`;
 }
 
 export function categoryManage(categories: Category[]) {
@@ -371,7 +378,42 @@ function valueSection(base: string, history: Valuation[], paid: Price | undefine
       <button class="button secondary">Add value</button></form>` : ''}</section>`;
 }
 
-export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], attachments: Attachment[], member: Member, message = '', tags: Tag[] = [], allTags: Tag[] = [], valuations: Valuation[] = []) {
+function serviceFields(today: string, r?: ServiceRecord) {
+  return `<label>Date <input type="date" name="serviced_on" value="${e(r?.serviced_on ?? today)}" max="${today}" required></label>
+    <label>Done by <input name="serviced_by" value="${e(r?.serviced_by)}" maxlength="160" placeholder="Optional"></label>
+    <label>Cost <input type="number" name="cost" value="${e(r?.cost)}" step="0.01" min="0" inputmode="decimal" placeholder="Optional"></label>
+    <label>Currency <input name="currency" value="${e(r?.currency ?? 'USD')}" maxlength="3"></label>
+    <label>Accuracy after (seconds per day) <input name="accuracy_spd" value="${e(r?.accuracy_spd)}" maxlength="10" placeholder="eg: +2.5"></label>
+    <label>Work done <textarea name="work_done" maxlength="4000" rows="3" required>${e(r?.work_done)}</textarea></label>`;
+}
+
+function serviceSection(base: string, item: Item, records: ServiceRecord[], editable: boolean) {
+  const today = new Date().toISOString().slice(0, 10);
+  const shown = (d?: string | null) => d ? e(dateLabel(d)) : '<span class="muted">Not set</span>';
+  const facts = (r: ServiceRecord) => [
+    r.cost == null ? '' : money(Number(r.cost), r.currency || 'USD'),
+    r.accuracy_spd == null ? '' : `${Number(r.accuracy_spd) > 0 ? '+' : ''}${Number(r.accuracy_spd)} s/day after`,
+  ].filter(Boolean).join(', ');
+  return `<section class="section" id="service"><h2>Service</h2>
+    <dl class="specs"><div><dt>Next service due</dt><dd>${shown(item.next_service_due)}</dd></div>
+    <div><dt>Warranty ends</dt><dd>${shown(item.warranty_ends)}</dd></div></dl>
+    ${editable ? `<details class="attach"><summary>Change dates</summary><form method="post" action="${base}/dates" class="inline-actions">
+      <label>Next service due <input type="date" name="next_service_due" value="${e(item.next_service_due)}"></label>
+      <label>Warranty ends <input type="date" name="warranty_ends" value="${e(item.warranty_ends)}"></label>
+      <button class="button secondary">Save dates</button></form></details>` : ''}
+    ${records.length ? `<ol class="journal-list">${records.map((r) => `<li><time datetime="${e(r.serviced_on)}">${e(dateLabel(r.serviced_on))}</time>
+      <span>${e(r.serviced_by)}</span><div class="markdown">${markdown(r.work_done)}</div>
+      ${facts(r) ? `<p class="muted">${e(facts(r))}</p>` : ''}
+      ${editable ? `<details class="attach"><summary>Edit record</summary><form method="post" action="${base}/${e(r.id)}" class="stack">
+        ${serviceFields(today, r)}<button class="button secondary">Save record</button></form>
+        <form method="post" action="${base}/${e(r.id)}/delete" data-confirm="Delete this service record?">
+        <button class="text-button danger">Delete record</button></form></details>` : ''}</li>`).join('')}</ol>`
+      : '<p class="muted">No service records yet.</p>'}
+    ${editable ? `<details class="attach"><summary>Add a service record</summary><form method="post" action="${base}" class="stack">
+      ${serviceFields(today)}<button class="button secondary">Add record</button></form></details>` : ''}</section>`;
+}
+
+export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], attachments: Attachment[], member: Member, message = '', tags: Tag[] = [], allTags: Tag[] = [], valuations: Valuation[] = [], service: ServiceRecord[] = []) {
   const byField = new Map(values.map((v) => [v.field_id, v]));
   const editable = canEdit(member, category.id);
   const specs = fields.map((f) => [f.label, displayFieldValue(f, byField.get(f.id))] as const).filter(([, val]) => val !== '');
@@ -390,6 +432,7 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
       ${tagsSection(`/c/${category.id}/${item.id}/tags`, tags, allTags, editable)}
     </div>
   </div>${valueSection(`/c/${category.id}/${item.id}/valuations`, valuations, purchasePrices(fields, values.map((v) => ({ ...v, item_id: item.id }))).get(item.id), editable)}
+  ${serviceSection(`/c/${category.id}/${item.id}/service`, item, service, editable)}
   ${attachmentsSection(`/c/${category.id}/${item.id}/attachments`, attachments.filter((a) => !a.entry_id), editable)}
   ${itemJournal(category.id, item, entries, attachments, member)}
   ${editable ? `<form class="section" method="post" action="/c/${category.id}/${item.id}/delete" data-confirm="Permanently delete this item and its journal and photos?">
