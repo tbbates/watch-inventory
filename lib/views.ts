@@ -1,5 +1,5 @@
-import { canEdit, dateLabel, displayFieldValue, escape as e, isImageName, money, tableColumns } from './model.ts';
-import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member, Post, Tag } from './model.ts';
+import { canEdit, dateLabel, displayFieldValue, escape as e, isImageName, money, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
+import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member, Post, Price, Tag, Valuation, ValueSummary } from './model.ts';
 import { Marked } from 'marked';
 
 type Authenticator = { id: string; friendly_name?: string; created_at: string };
@@ -73,7 +73,40 @@ export function issuePage(status: number, message: string, member?: Member | nul
 
 // ---- Categories (chooser + management) ----
 
-export function categoryGrid(member: Member, categories: Category[]) {
+export type CollectionTotals = { byCategory: Map<string, ValueSummary>; overall: ValueSummary };
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+function valueNotes(s: ValueSummary) {
+  return [s.atCost ? `${plural(s.atCost, 'item', 'items')} counted at purchase price` : '',
+    s.missing ? `${plural(s.missing, 'item has', 'items have')} no value or purchase price` : ''].filter(Boolean).join('. ');
+}
+
+const gainText = (r: ValueSummary['rows'][number]) => r.gain === null ? '' : signedMoney(r.gain, r.currency);
+
+function valueSummaryLine(s?: ValueSummary) {
+  if (!s?.rows.length) return '';
+  const notes = valueNotes(s);
+  return `<p class="value-summary">Value: ${s.rows.map((r) => `<strong>${e(money(r.value, r.currency))}</strong>${r.gain === null ? ''
+    : ` (${e(gainText(r))})`}`).join(', ')}${notes ? ` <span class="muted">${e(notes)}.</span>` : ''}</p>`;
+}
+
+function valueTable(categories: Category[], totals?: CollectionTotals) {
+  if (!totals?.overall.rows.length) return '';
+  const cells = (s: ValueSummary) => `<td>${s.rows.map((r) => e(money(r.value, r.currency))).join('<br>')}</td>
+    <td>${s.rows.map((r) => e(gainText(r)) || '—').join('<br>')}</td>`;
+  const rows = categories.flatMap((c) => {
+    const s = totals.byCategory.get(c.id);
+    return s?.rows.length ? [`<tr><td><a href="/c/${c.id}">${e(c.name)}</a></td>${cells(s)}</tr>`] : [];
+  });
+  const notes = valueNotes(totals.overall);
+  return `<section class="section"><h2>Value</h2><div class="table-wrap"><table class="value-table">
+    <thead><tr><th>Category</th><th>Current value</th><th>Gain or loss</th></tr></thead>
+    <tbody>${rows.join('')}</tbody><tfoot><tr><th>Overall</th>${cells(totals.overall)}</tr></tfoot></table></div>
+    <p class="muted">Gain or loss compares current value with purchase price, for items valued in the currency they were bought in.${notes ? ` ${e(notes)}.` : ''}</p></section>`;
+}
+
+export function categoryGrid(member: Member, categories: Category[], totals?: CollectionTotals) {
   return `<div class="page-heading"><h1>My Collection</h1>
   <div class="inline-actions"><a class="button secondary" href="/report">Insurance report</a>
   ${member.role === 'owner' ? '<a class="button secondary" href="/categories">Manage categories</a>' : ''}</div></div>
@@ -83,7 +116,8 @@ export function categoryGrid(member: Member, categories: Category[]) {
     ${c.icon_path ? `<div class="category-icon"><img src="/icon/${c.id}" alt="${e(c.icon_title || (iconOnly ? c.name : ''))}"${c.icon_title ? ` title="${e(c.icon_title)}"` : ''} loading="lazy"></div>` : ''}
     ${iconOnly ? '' : `<h2>${e(c.name)}</h2>`}</a>`;
   }).join('')}</div>` :
-    `<div class="empty"><h2>No categories yet</h2>${member.role === 'owner' ? '<a class="button" href="/categories/new">Add a category</a>' : ''}</div>`}`;
+    `<div class="empty"><h2>No categories yet</h2>${member.role === 'owner' ? '<a class="button" href="/categories/new">Add a category</a>' : ''}</div>`}
+  ${valueTable(categories, totals)}`;
 }
 
 export function categoryManage(categories: Category[]) {
@@ -144,7 +178,7 @@ function collectionLink(categoryId: string, params: URLSearchParams, updates: Re
 }
 
 export function itemList(member: Member, category: Category, fields: CategoryField[], items: Item[], values: ItemValue[], photos: ItemPhoto[], params: URLSearchParams, total: number, pageNumber: number, pageSize: number, attachments: Attachment[] = [],
-  tags = new Map<string, Tag[]>(), filterTags: Tag[] = []) {
+  tags = new Map<string, Tag[]>(), filterTags: Tag[] = [], summary?: ValueSummary) {
   const table = params.get('view') === 'table';
   const columns = tableColumns(fields, params);
   const chosen = params.getAll('cols');
@@ -178,6 +212,7 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
 
   return `<div class="page-heading"><h1>${e(category.name)}</h1><div class="inline-actions">
     <a class="button secondary" href="/c/${category.id}/report">Insurance report</a>${addButton}</div></div>
+  ${valueSummaryLine(summary)}
   <section id="collection" data-hx-history="false">
   <form class="filters" action="/c/${category.id}" method="get" data-hx-get="/c/${category.id}" data-hx-target="#collection" data-hx-select="#collection"
     data-hx-swap="outerHTML" data-hx-push-url="true">
@@ -314,7 +349,29 @@ export function itemJournal(categoryId: string, item: Item, entries: Entry[], at
       '<p class="muted">No journal entries yet.</p>'}</section>`;
 }
 
-export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], attachments: Attachment[], member: Member, message = '', tags: Tag[] = [], allTags: Tag[] = []) {
+function valueSection(base: string, history: Valuation[], paid: Price | undefined, editable: boolean) {
+  const current = history[0];
+  const gain = current && paid?.currency === current.currency ? Number(current.amount) - paid.amount : null;
+  const today = new Date().toISOString().slice(0, 10);
+  return `<section class="section" id="value"><h2>Value</h2>
+    ${current ? `<p class="current-value">Current value <strong>${e(valuationAmount(current))}</strong>
+      <span class="muted">as of ${e(dateLabel(current.as_of))}, ${e(sourceLabels[current.source])}</span>
+      ${gain === null ? '' : `<span>${e(signedMoney(Math.round(gain * 100) / 100, current.currency))} since purchase</span>`}</p>`
+      : '<p class="muted">No value recorded.</p>'}
+    ${history.length ? `<div class="table-wrap"><table><thead><tr><th>As of</th><th>Value</th><th>Source</th><th>Note</th>${editable ? '<th></th>' : ''}</tr></thead>
+      <tbody>${history.map((v) => `<tr><td>${e(dateLabel(v.as_of))}</td><td>${e(valuationAmount(v))}</td><td>${e(sourceLabels[v.source])}</td><td>${e(v.note)}</td>
+      ${editable ? `<td><form method="post" action="${base}/${e(v.id)}/delete" data-confirm="Delete this value?">
+        <button class="text-button danger">Delete</button></form></td>` : ''}</tr>`).join('')}</tbody></table></div>` : ''}
+    ${editable ? `<form method="post" action="${base}" class="inline-actions">
+      <label>Amount <input type="number" name="amount" step="0.01" min="0" inputmode="decimal" required></label>
+      <label>Currency <input name="currency" value="${e(current?.currency ?? paid?.currency ?? 'USD')}" maxlength="3" required></label>
+      <label>As of <input type="date" name="as_of" value="${today}" max="${today}" required></label>
+      <label>Source <select name="source">${option('Appraisal', 'appraisal', 'market')}${option('Market check', 'market', 'market')}</select></label>
+      <label>Note <input name="note" maxlength="500" placeholder="Optional"></label>
+      <button class="button secondary">Add value</button></form>` : ''}</section>`;
+}
+
+export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], attachments: Attachment[], member: Member, message = '', tags: Tag[] = [], allTags: Tag[] = [], valuations: Valuation[] = []) {
   const byField = new Map(values.map((v) => [v.field_id, v]));
   const editable = canEdit(member, category.id);
   const specs = fields.map((f) => [f.label, displayFieldValue(f, byField.get(f.id))] as const).filter(([, val]) => val !== '');
@@ -332,7 +389,8 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
       ${specs.length ? `<h2>Details</h2><dl class="specs">${specs.map(([k, val]) => `<div><dt>${e(k)}</dt><dd>${e(val)}</dd></div>`).join('')}</dl>` : ''}
       ${tagsSection(`/c/${category.id}/${item.id}/tags`, tags, allTags, editable)}
     </div>
-  </div>${attachmentsSection(`/c/${category.id}/${item.id}/attachments`, attachments.filter((a) => !a.entry_id), editable)}
+  </div>${valueSection(`/c/${category.id}/${item.id}/valuations`, valuations, purchasePrices(fields, values.map((v) => ({ ...v, item_id: item.id }))).get(item.id), editable)}
+  ${attachmentsSection(`/c/${category.id}/${item.id}/attachments`, attachments.filter((a) => !a.entry_id), editable)}
   ${itemJournal(category.id, item, entries, attachments, member)}
   ${editable ? `<form class="section" method="post" action="/c/${category.id}/${item.id}/delete" data-confirm="Permanently delete this item and its journal and photos?">
     <button class="text-button danger">Permanently delete item</button></form>` : ''}`;
@@ -549,7 +607,7 @@ export type ReportItem = {
   item: Item; category: Category; details: { key: [string, string][]; other: [string, string][] };
   photos: ItemPhoto[]; documents: Attachment[];
 };
-export type Report = { title: string; generated: string; email: string; totals: [string, number][]; items: ReportItem[] };
+export type Report = { title: string; generated: string; email: string; totals: [string, number][]; items: ReportItem[]; values?: ValueSummary };
 
 const specList = (rows: [string, string][]) => rows.length
   ? `<dl class="specs">${rows.map(([k, v]) => `<div><dt>${e(k)}</dt><dd>${e(v || '—')}</dd></div>`).join('')}</dl>` : '';
@@ -577,7 +635,9 @@ export function reportPage(report: Report, member: Member) {
     <section class="report-cover"><h1>${e(report.title)}</h1>
       <dl class="specs"><div><dt>Prepared</dt><dd>${e(report.generated)}</dd></div><div><dt>Account</dt><dd>${e(report.email)}</dd></div>
       <div><dt>Items</dt><dd>${count}</dd></div>
-      ${report.totals.map(([currency, amount]) => `<div><dt>Purchase total (${e(currency)})</dt><dd>${e(money(amount, currency))}</dd></div>`).join('')}</dl></section>
+      ${report.totals.map(([currency, amount]) => `<div><dt>Purchase total (${e(currency)})</dt><dd>${e(money(amount, currency))}</dd></div>`).join('')}
+      ${(report.values?.rows ?? []).map((r) => `<div><dt>Current value (${e(r.currency)})</dt><dd>${e(money(r.value, r.currency))}</dd></div>`).join('')}</dl>
+      ${report.values && valueNotes(report.values) ? `<p class="muted">${e(valueNotes(report.values))}.</p>` : ''}</section>
     ${report.items.length ? report.items.map(reportItem).join('') : '<p class="muted">No items to report.</p>'}
   </div>`, member);
 }

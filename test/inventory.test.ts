@@ -358,3 +358,111 @@ test('report links on collection, category and item pages', async () => {
   assert.match(itemList(member, cat, [], [item], [], [], new URLSearchParams(), 1, 1, 24), /href="\/c\/A\/report"/);
   assert.match(itemDetail(cat, [], item, [], [], [], [], member), /href="\/c\/A\/i\/report"/);
 });
+
+const price = (amount: number, currency = 'USD') => ({ amount, currency });
+
+test('purchasePrices reads the Purchase price money field per item', async () => {
+  const { purchasePrices } = await import('../lib/model.ts');
+  const values = [
+    { item_id: 'a', field_id: 'f4', value_number: '100.50', value_currency: 'EUR' },
+    { item_id: 'b', field_id: 'f4', value_number: '200', value_currency: null },
+    { item_id: 'c', field_id: 'f1', value_number: '999' }, { item_id: 'd', field_id: 'f4', value_number: null },
+  ];
+  assert.deepEqual([...purchasePrices(reportFields, values)], [['a', price(100.5, 'EUR')], ['b', price(200)]]);
+});
+
+test('valueTotals: current value, else purchase price; gain only in matching currency', async () => {
+  const { valueTotals } = await import('../lib/model.ts');
+  const paid = new Map([['a', price(1000)], ['b', price(500)], ['c', price(800, 'EUR')], ['d', price(0.1)]]);
+  const now = new Map([['a', price(1500.25)], ['c', price(900)], ['d', price(0.2)], ['e', price(300, 'CHF')]]);
+  // a: valued, gain 500.25. b: counted at cost. c: USD value vs EUR price, no gain.
+  // d: float sums stay in cents. e: valued, no price. f: nothing recorded.
+  assert.deepEqual(valueTotals(['a', 'b', 'c', 'd', 'e', 'f'], paid, now), {
+    rows: [
+      { currency: 'CHF', value: 300, gain: null },
+      { currency: 'USD', value: 2900.45, gain: 500.35 },
+    ],
+    valued: 4, atCost: 1, missing: 1,
+  });
+  assert.deepEqual(valueTotals(['b'], paid, now).rows, [{ currency: 'USD', value: 500, gain: null }]);
+  assert.deepEqual(valueTotals([], paid, now), { rows: [], valued: 0, atCost: 0, missing: 0 });
+});
+
+test('valuationFromForm validates amount, currency, date, source and note', async () => {
+  const { valuationFromForm } = await import('../lib/model.ts');
+  const form = (over: Record<string, string>) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries({ amount: '4200.5', currency: 'chf', as_of: '2026-12-01', source: 'appraisal', note: ' Insured ', ...over })) f.set(k, v);
+    return f;
+  };
+  assert.deepEqual(valuationFromForm(form({}), '2026-12-27'),
+    { amount: '4200.5', currency: 'CHF', as_of: '2026-12-01', source: 'appraisal', note: 'Insured' });
+  assert.equal(valuationFromForm(form({ note: '' }), '2026-12-27').note, null);
+  const bad: Record<string, string>[] = [{ amount: '' }, { amount: '-1' }, { amount: '1.234' }, { currency: 'US' }, { as_of: '2026-02-30' },
+    { as_of: '2026-12-28' }, { source: 'guess' }];
+  for (const over of bad) {
+    assert.throws(() => valuationFromForm(form(over), '2026-12-27'), JSON.stringify(over));
+  }
+});
+
+test('reportDetails shows the current valuation over a Current value field', async () => {
+  const { reportDetails } = await import('../lib/model.ts');
+  const current = { id: 'v', item_id: 'i', amount: '6000', currency: 'USD', as_of: '2026-06-01', source: 'appraisal', note: null, created_at: '' } as const;
+  const { key } = reportDetails(reportFields, [], current);
+  assert.match(key.find(([k]) => k === 'Current value')![1], /^USD\s6,000\.00 \(Appraisal, Jun 1, 2026\)$/);
+});
+
+const valuation = (id: string, amount: string, as_of: string, over = {}) =>
+  ({ id, item_id: 'i', amount, currency: 'USD', as_of, source: 'market', note: null, created_at: '', ...over }) as any;
+
+test('item Value section: current value, gain, history; editors add and delete', async () => {
+  const { itemDetail } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'W', icon_path: null, icon_title: null, hide_name: false, position: 0 };
+  const item = { id: 'i', category_id: 'A', title: 'T', created_at: '' };
+  const values = [{ item_id: 'i', field_id: 'f4', value_number: '1000', value_currency: 'USD' }];
+  const history = [valuation('v2', '1250', '2026-06-01', { source: 'appraisal', note: '<i>Bucherer</i>' }), valuation('v1', '900', '2026-01-01')];
+  const editor = { user_id: 'm', email: 'm', role: 'member', access: { A: 'editor' } } as any;
+  const edit = itemDetail(cat, reportFields, item, values, [], [], [], editor, '', [], [], history);
+  assert.match(edit, /<section class="section" id="value"><h2>Value<\/h2>/);
+  assert.match(edit, /Current value[\s\S]*USD\s1,250\.00[\s\S]*Jun 1, 2026[\s\S]*Appraisal/);
+  assert.match(edit, /\+USD\s250\.00 since purchase/);
+  assert.match(edit, /&lt;i&gt;Bucherer&lt;\/i&gt;/);
+  assert.match(edit, /Market check/);
+  assert.match(edit, /action="\/c\/A\/i\/valuations\/v1\/delete"/);
+  assert.match(edit, /<form method="post" action="\/c\/A\/i\/valuations"/);
+  const view = itemDetail(cat, reportFields, item, values, [], [], [], member, '', [], [], history);
+  assert.match(view, /USD\s1,250\.00/);
+  assert.doesNotMatch(view, /valuations\/v1\/delete|action="\/c\/A\/i\/valuations"/);
+  assert.match(itemDetail(cat, [], item, [], [], [], [], member), /No value recorded/);
+});
+
+const summary = { rows: [{ currency: 'USD', value: 2500, gain: -100 }, { currency: 'EUR', value: 50, gain: null }], valued: 2, atCost: 1, missing: 1 };
+
+test('category list shows its value totals with notes on what was counted', async () => {
+  const { itemList } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'W', icon_path: null, icon_title: null, hide_name: false, position: 0 };
+  const item = { id: 'i', category_id: 'A', title: 'T', created_at: '' };
+  const html = itemList(member, cat, [], [item], [], [], new URLSearchParams(), 1, 1, 24, [], new Map(), [], summary);
+  assert.match(html, /class="value-summary"[\s\S]*USD\s2,500\.00[\s\S]*-USD\s100\.00[\s\S]*EUR\s50\.00/);
+  assert.match(html, /1 item counted at purchase price/);
+  assert.match(html, /1 item has no value or purchase price/);
+  assert.doesNotMatch(itemList(member, cat, [], [item], [], [], new URLSearchParams(), 1, 1, 24), /value-summary/);
+});
+
+test('collection home: totals per category and overall', async () => {
+  const { categoryGrid } = await import('../lib/views.ts');
+  const cats = [{ id: 'A', name: 'Watches<>', icon_path: null, icon_title: null, hide_name: false, position: 0 },
+    { id: 'B', name: 'Empty', icon_path: null, icon_title: null, hide_name: false, position: 1 }];
+  const html = categoryGrid(member, cats, { byCategory: new Map([['A', summary]]), overall: summary });
+  assert.match(html, /<table class="value-table">[\s\S]*Watches&lt;&gt;[\s\S]*USD\s2,500\.00[\s\S]*Overall/);
+  assert.doesNotMatch(html, /<td>Empty<\/td>/);
+  assert.doesNotMatch(categoryGrid(member, cats), /value-table/);
+  assert.doesNotMatch(categoryGrid(member, cats, { byCategory: new Map(), overall: { rows: [], valued: 0, atCost: 0, missing: 0 } }), /value-table/);
+});
+
+test('report cover shows current value totals', async () => {
+  const { reportPage } = await import('../lib/views.ts');
+  const html = reportPage({ title: 'T', generated: 'd', email: 'e', totals: [], items: [], values: summary }, owner);
+  assert.match(html, /<dt>Current value \(USD\)<\/dt><dd>USD\s2,500\.00<\/dd>/);
+  assert.match(html, /1 item counted at purchase price/);
+});

@@ -36,6 +36,7 @@ returns jsonb language sql as $$
     'fields', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.category_fields t),
     'items', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.items t),
     'values', (select coalesce(jsonb_agg(to_jsonb(t) order by item_id, field_id), '[]') from public.item_values t),
+    'valuations', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.item_valuations t),
     'tags', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.tags t),
     'item_tags', (select coalesce(jsonb_agg(to_jsonb(t) order by item_id, tag_id), '[]') from public.item_tags t),
     'photos', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.item_photos t),
@@ -66,6 +67,9 @@ insert into public.items (id, category_id, title, created_at) values
   ('10000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-000000000001', 'Alpha item', '2026-01-02T03:04:05Z');
 insert into public.item_values (item_id, field_id, value_text)
   values ('10000000-0000-0000-0000-0000000000a1', 'f0000000-0000-0000-0000-0000000000fa', 'Gold');
+insert into public.item_valuations (id, item_id, amount, currency, as_of, source, note, created_by, created_at) values
+  ('80000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1', 4200.50, 'CHF', '2026-04-05', 'appraisal',
+   'Insurance appraisal', '00000000-0000-0000-0000-000000000002', '2026-04-06T07:08:09Z');
 insert into public.tags (id, name, created_by) values
   ('60000000-0000-0000-0000-000000000001', 'Serviced', '00000000-0000-0000-0000-000000000002');
 insert into public.item_tags (item_id, tag_id) values ('10000000-0000-0000-0000-0000000000a1', '60000000-0000-0000-0000-000000000001');
@@ -125,6 +129,7 @@ create temp table dry as select public.restore_collection((select manifest from 
 select pg_temp.check((select r ->> 'applied' from dry) = 'false', 'dry run reports not applied');
 select pg_temp.check((select (r ->> 'journal_sources')::int = 1 from dry), 'dry run counts journal sources');
 select pg_temp.check((select (r ->> 'tags')::int = 1 and (r ->> 'item_tags')::int = 1 from dry), 'dry run counts tags');
+select pg_temp.check((select (r ->> 'valuations')::int = 1 from dry), 'dry run counts valuations');
 select pg_temp.check((select (r ->> 'items')::int = 1 and (r ->> 'attachments')::int = 2 and (r ->> 'journal')::int = 1
   and (r ->> 'grants_restored')::int = 1 and (r ->> 'grants_as_invites')::int = 1 from dry), 'dry run counts');
 select pg_temp.check((select r -> 'removed_categories' = '["Seeded"]' from dry), 'dry run lists replaced categories');

@@ -4,6 +4,7 @@ import type { Database } from './http.ts';
 import { attachmentDisposition, canEdit, canView, displayFieldValue, InputError, itemFromForm, tableColumns, uuid, value } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member } from './model.ts';
 import { categoryTags, tagsForItems, visibleTags } from './tags.ts';
+import { collectionTotals, itemValuations } from './valuations.ts';
 import { categoryGrid, itemDetail, itemForm, itemJournal, itemList, page } from './views.ts';
 import { xlsx } from './xlsx.ts';
 import type { Cell } from './xlsx.ts';
@@ -57,8 +58,8 @@ function rawValues(fields: CategoryField[], form: FormData): Map<string, ItemVal
 }
 
 export async function chooser(db: Database, member: Member) {
-  const categories = (ensure(await db.from('categories').select('*').order('position')) ?? []) as Category[];
-  return html(page('My Collection', categoryGrid(member, categories), member));
+  const [categories, totals] = await Promise.all([db.from('categories').select('*').order('position'), collectionTotals(db)]);
+  return html(page('My Collection', categoryGrid(member, (ensure(categories) ?? []) as Category[], totals), member));
 }
 
 // Items in a category filtered by q= and ordered by sort=, shared by the list and export.
@@ -74,7 +75,7 @@ function itemQuery(db: Database, categoryId: string, params: URLSearchParams) {
 }
 
 // Page through a query past the Data API's per-request row cap.
-async function allRows<T>(build: () => { range: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }> }) {
+export async function allRows<T>(build: () => { range: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }> }) {
   const rows: T[] = [];
   for (let offset = 0; ; offset += 1000) {
     const batch = (ensure(await build().range(offset, offset + 999)) ?? []) as T[];
@@ -132,11 +133,11 @@ export async function categoryList(db: Database, member: Member, categoryId: str
       ensure(await db.from('item_photos').select('*').in('item_id', ids).order('is_cover', { ascending: false }).order('created_at')) as ItemPhoto[],
     ])
     : [[] as ItemValue[], [] as ItemPhoto[]];
-  const [attachments, tags, filterTags] = await Promise.all([
-    categoryAttachments(db, categoryId), tagsForItems(db, ids), categoryTags(db, categoryId),
+  const [attachments, tags, filterTags, totals] = await Promise.all([
+    categoryAttachments(db, categoryId), tagsForItems(db, ids), categoryTags(db, categoryId), collectionTotals(db, categoryId),
   ]);
   return html(page(category.name, itemList(member, category, fields, items, values, photos, params, result.count ?? 0, pageNumber, PAGE_SIZE,
-    (ensure(attachments) ?? []) as Attachment[], tags, filterTags), member));
+    (ensure(attachments) ?? []) as Attachment[], tags, filterTags, totals.byCategory.get(categoryId)), member));
 }
 
 export async function itemGet(db: Database, member: Member, categoryId: string, id: string, mode: string, url: URL) {
@@ -151,17 +152,18 @@ export async function itemGet(db: Database, member: Member, categoryId: string, 
   }
   requireViewer(member, categoryId);
   const item = await getItem(db, id, categoryId);
-  const [values, photos, entries, attachments, tags, allTags] = await Promise.all([
+  const [values, photos, entries, attachments, tags, allTags, valuations] = await Promise.all([
     getValues(db, id),
     db.from('item_photos').select('*').eq('item_id', id).order('is_cover', { ascending: false }).order('created_at'),
     getEntries(db, id),
     itemAttachments(db, id),
     tagsForItems(db, [id]),
     canEdit(member, categoryId) ? visibleTags(db) : Promise.resolve([]),
+    itemValuations(db, id),
   ]);
   return html(page(item.title, itemDetail(category, fields, item, ensure(values) as ItemValue[],
     ensure(photos) as ItemPhoto[], ensure(entries) as Entry[], ensure(attachments) as Attachment[], member,
-    url.searchParams.get('message')?.slice(0, 240), tags.get(id) ?? [], allTags), member));
+    url.searchParams.get('message')?.slice(0, 240), tags.get(id) ?? [], allTags, valuations), member));
 }
 
 export async function itemPost(db: Database, member: Member, categoryId: string, id: string, action: string, form: FormData, request: Request, entryId?: string) {
