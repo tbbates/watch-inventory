@@ -219,6 +219,7 @@ th { color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .
 .current-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; }
 .value-table td, .value-table th { font-variant-numeric: tabular-nums; }
 .overdue { color: var(--danger); }
+.status { display: inline-block; font-size: .72rem; font-weight: 600; letter-spacing: .02em; padding: .1rem .5rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
 .tag-remove { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 .1rem; font-size: .9rem; line-height: 1; }
 .site-search { margin-left: auto; }
 .site-search input { width: min(16rem, 40vw); padding: .4rem .6rem; border: 1px solid rgba(201, 168, 106, .3); border-radius: .5rem; background: transparent; color: inherit; }

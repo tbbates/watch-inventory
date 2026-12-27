@@ -18,7 +18,28 @@ export type CategoryField = {
 export type Item = {
   id: string; category_id: string; title: string; created_at: string;
   next_service_due?: string | null; warranty_ends?: string | null;
+  status?: ItemStatus; acquired_from?: string | null; departed_to?: string | null; departed_on?: string | null; included?: string[];
 };
+
+export type ItemStatus = 'owned' | 'in_service' | 'loaned' | 'sold' | 'gifted' | 'wishlist';
+export const statusLabels: Record<ItemStatus, string> = {
+  owned: 'Owned', in_service: 'In service', loaned: 'Loaned', sold: 'Sold', gifted: 'Gifted', wishlist: 'Wishlist',
+};
+// Items still in hand: shown by default and counted in totals, the report and reminders.
+export const heldStatuses: ItemStatus[] = ['owned', 'in_service', 'loaned'];
+export const includedLabels: Record<string, string> = { box: 'Box', papers: 'Papers', links: 'Extra links', service_cards: 'Service cards' };
+
+export const showChoices: [string, string][] = [['collection', 'Collection'], ['wishlist', 'Wishlist'], ['gone', 'Sold or gifted'], ['all', 'All']];
+
+// Statuses a category list shows for show=; null means every status.
+export function showStatuses(params: URLSearchParams): ItemStatus[] | null {
+  switch (params.get('show')) {
+    case 'all': return null;
+    case 'wishlist': return ['wishlist'];
+    case 'gone': return ['sold', 'gifted'];
+    default: return heldStatuses;
+  }
+}
 export type ServiceRecord = {
   id: string; item_id: string; serviced_on: string; serviced_by: string | null; cost: string | number | null;
   currency: string | null; work_done: string; accuracy_spd: string | number | null; created_at: string;
@@ -134,6 +155,18 @@ export function serviceDatesFromForm(form: FormData) {
     return raw || null;
   };
   return { next_service_due: date('next_service_due', 'next service date'), warranty_ends: date('warranty_ends', 'warranty end date') };
+}
+
+export function statusFromForm(form: FormData) {
+  const status = value(form, 'status', 20) as ItemStatus;
+  if (!(status in statusLabels)) throw new InputError('Choose a status.');
+  const departed_on = value(form, 'departed_on', 10);
+  if (departed_on && !isoDate(departed_on)) throw new InputError('Enter a valid date it left.');
+  const chosen = new Set(form.getAll('included'));
+  return {
+    status, acquired_from: value(form, 'acquired_from', 160) || null, departed_to: value(form, 'departed_to', 160) || null,
+    departed_on: departed_on || null, included: Object.keys(includedLabels).filter((k) => chosen.has(k)),
+  };
 }
 
 export type DueRow = { item: Item; kind: 'service' | 'warranty'; due_on: string; overdue: boolean };

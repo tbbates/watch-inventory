@@ -350,11 +350,31 @@ update public.service_records set work_done = 'changed' where id = '90000000-000
 delete from public.service_records where id = '90000000-0000-0000-0000-0000000000b2';
 update public.items set next_service_due = '2027-01-01' where id = '10000000-0000-0000-0000-0000000000b2';
 select pg_temp.denied('select * from public.reminder_log', 'members cannot read the reminder log');
+-- Status and provenance.
+select pg_temp.check_permission((select status = 'owned' and included = '{}' from public.items
+  where id = '10000000-0000-0000-0000-0000000000a1'), 'items start owned with an empty checklist');
+update public.items set status = 'sold', acquired_from = 'Dealer', departed_to = 'Buyer', departed_on = '2026-12-01',
+  included = array['box', 'papers'] where id = '10000000-0000-0000-0000-0000000000a1';
+select pg_temp.check_permission((select status = 'sold' and included = array['box', 'papers'] and departed_to = 'Buyer'
+  from public.items where id = '10000000-0000-0000-0000-0000000000a1'), 'editor sets status, provenance and checklist');
+do $$ begin
+  update public.items set status = 'lost' where id = '10000000-0000-0000-0000-0000000000a1';
+  raise exception 'Permission test failed: unknown status accepted';
+exception when check_violation then null;
+end $$;
+do $$ begin
+  update public.items set included = array['warranty'] where id = '10000000-0000-0000-0000-0000000000a1';
+  raise exception 'Permission test failed: unknown checklist entry accepted';
+exception when check_violation then null;
+end $$;
+update public.items set status = 'gifted' where id = '10000000-0000-0000-0000-0000000000b2';
 select pg_temp.denied('select * from public.due_reminders()', 'members cannot list due reminders');
 reset role;
 select pg_temp.check_permission((select work_done = 'Overhaul' from public.service_records where id = '90000000-0000-0000-0000-0000000000b2')
   and (select next_service_due is null from public.items where id = '10000000-0000-0000-0000-0000000000b2'),
   'viewer cannot edit or delete Beta service records or dates');
+select pg_temp.check_permission((select status = 'owned' from public.items where id = '10000000-0000-0000-0000-0000000000b2'),
+  'viewer cannot change status');
 set local role authenticated;
 
 -- Viewer of Beta only: never sees tag names used only elsewhere.

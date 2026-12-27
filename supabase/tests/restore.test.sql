@@ -64,9 +64,10 @@ insert into public.categories (id, name, position, icon_path, icon_title, hide_n
   ('a0000000-0000-0000-0000-000000000001', 'Alpha', 0, 'a0000000-0000-0000-0000-000000000001/aaaaaaaa-0000-0000-0000-000000000001.png', 'A', true);
 insert into public.category_fields (id, category_id, label, field_type, options, position, required) values
   ('f0000000-0000-0000-0000-0000000000fa', 'a0000000-0000-0000-0000-000000000001', 'Metal', 'select', '{Gold,Steel}', 0, true);
-insert into public.items (id, category_id, title, created_at, next_service_due, warranty_ends) values
+insert into public.items (id, category_id, title, created_at, next_service_due, warranty_ends,
+  status, acquired_from, departed_to, departed_on, included) values
   ('10000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-000000000001', 'Alpha item', '2026-01-02T03:04:05Z',
-   '2027-05-01', '2028-06-01');
+   '2027-05-01', '2028-06-01', 'loaned', 'Dealer', 'Friend', '2026-11-01', array['box', 'service_cards']);
 insert into public.service_records (id, item_id, serviced_on, serviced_by, cost, currency, work_done, accuracy_spd, created_by, created_at) values
   ('90000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1', '2026-03-01', 'Shop', 450, 'USD',
    'Full service', 2.5, '00000000-0000-0000-0000-000000000002', '2026-03-02T00:00:00Z');
@@ -153,6 +154,21 @@ select pg_temp.check((select array_agg(email order by email) from public.collect
   = array['gone@example.test', 'invited@example.test'], 'invites restored, missing account becomes an invite');
 select pg_temp.check((select array_agg(email || ':' || role order by email) from public.invite_categories)
   = array['gone@example.test:viewer', 'invited@example.test:viewer'], 'invite grants restored');
+
+-- An older backup without status or checklist restores items as owned, empty checklist.
+delete from public.blog_posts;
+delete from public.categories;
+delete from public.collection_invites;
+delete from public.member_categories;
+set local role authenticated;
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test');
+select public.restore_collection(jsonb_build_object('version', 2,
+  'categories', (select manifest -> 'categories' from expected),
+  'items', jsonb_build_array((select manifest -> 'items' -> 0 from expected) - 'status' - 'included'
+    - 'acquired_from' - 'departed_to' - 'departed_on')), true);
+reset role;
+select pg_temp.check((select status = 'owned' and included = '{}' and acquired_from is null from public.items),
+  'old backups restore as owned');
 
 select '1..1' as tap
 union all select 'ok 1 - Zeit Safe restore round trip';

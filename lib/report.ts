@@ -1,7 +1,7 @@
 import { getCategory, getItem } from './collection.ts';
 import { ensure, html } from './http.ts';
 import type { Database } from './http.ts';
-import { dateLabel, purchasePrices, purchaseTotals, reportDetails, valueTotals } from './model.ts';
+import { dateLabel, heldStatuses, purchasePrices, purchaseTotals, reportDetails, valueTotals } from './model.ts';
 import type { Attachment, Category, CategoryField, Item, ItemPhoto, ItemValue, Member, Valuation } from './model.ts';
 import { currentPrices } from './valuations.ts';
 import { reportPage } from './views.ts';
@@ -20,10 +20,10 @@ export async function reportGet(db: Database, member: Member, categoryId?: strin
   if (categoryId) {
     categories = [await getCategory(db, categoryId)];
     items = itemId ? [await getItem(db, itemId, categoryId)]
-      : (ensure(await db.from('items').select('*').eq('category_id', categoryId).order('title')) ?? []) as Item[];
+      : (ensure(await db.from('items').select('*').eq('category_id', categoryId).in('status', heldStatuses).order('title')) ?? []) as Item[];
   } else {
     categories = (ensure(await db.from('categories').select('*').order('position')) ?? []) as Category[];
-    items = (ensure(await db.from('items').select('*').order('title')) ?? []) as Item[];
+    items = (ensure(await db.from('items').select('*').in('status', heldStatuses).order('title')) ?? []) as Item[];
   }
   const ids = items.map((i) => i.id);
   const [fields, values, photos, documents, current] = await Promise.all([

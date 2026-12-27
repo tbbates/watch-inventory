@@ -554,3 +554,61 @@ test('Settings opens on its own pages only', async () => {
   assert.match(page('Tags', '', owner, true), /<details class="settings" open>/);
   assert.match(mfaSettings(owner, [], ''), /<details class="settings" open>/);
 });
+
+test('statusFromForm: status, provenance, date and checklist', async () => {
+  const { statusFromForm } = await import('../lib/model.ts');
+  const f = new FormData();
+  f.set('status', 'sold'); f.set('acquired_from', ' Dealer '); f.set('departed_to', 'Buyer'); f.set('departed_on', '2026-12-01');
+  for (const k of ['papers', 'box', 'papers', 'bogus']) f.append('included', k);
+  assert.deepEqual(statusFromForm(f), { status: 'sold', acquired_from: 'Dealer', departed_to: 'Buyer', departed_on: '2026-12-01', included: ['box', 'papers'] });
+  const empty = new FormData(); empty.set('status', 'owned');
+  assert.deepEqual(statusFromForm(empty), { status: 'owned', acquired_from: null, departed_to: null, departed_on: null, included: [] });
+  const bad = new FormData(); bad.set('status', 'lost');
+  assert.throws(() => statusFromForm(bad));
+  const badDate = new FormData(); badDate.set('status', 'sold'); badDate.set('departed_on', '2026-02-30');
+  assert.throws(() => statusFromForm(badDate));
+});
+
+test('show filter: collection holds owned, in service and loaned', async () => {
+  const { showStatuses, heldStatuses } = await import('../lib/model.ts');
+  assert.deepEqual(heldStatuses, ['owned', 'in_service', 'loaned']);
+  assert.deepEqual(showStatuses(new URLSearchParams()), heldStatuses);
+  assert.deepEqual(showStatuses(new URLSearchParams('show=bogus')), heldStatuses);
+  assert.deepEqual(showStatuses(new URLSearchParams('show=wishlist')), ['wishlist']);
+  assert.deepEqual(showStatuses(new URLSearchParams('show=gone')), ['sold', 'gifted']);
+  assert.equal(showStatuses(new URLSearchParams('show=all')), null);
+});
+
+test('category list: Show filter carried to export, badges for non-owned items', async () => {
+  const { itemList } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'W', icon_path: null, icon_title: null, hide_name: false, position: 0 };
+  const items = [{ id: 'i', category_id: 'A', title: 'T', created_at: '', status: 'in_service' },
+    { id: 'j', category_id: 'A', title: 'U', created_at: '', status: 'owned' }] as any[];
+  const html = itemList(member, cat, [], items, [], [], new URLSearchParams('show=all&view=table'), 2, 1, 24);
+  assert.match(html, /<select name="show">[\s\S]*<option value="all" selected>All<\/option>/);
+  assert.match(html, /href="\/c\/A\/export\?show=all"/);
+  assert.match(html, /<input type="hidden" name="show" value="all">/);
+  assert.match(html, /<span class="status">In service<\/span>/);
+  assert.equal((html.match(/class="status"/g) ?? []).length, 1);
+  assert.match(itemList(member, cat, [], [], [], [], new URLSearchParams('show=wishlist'), 0, 1, 24), /No matching items/);
+});
+
+test('item Status section: badge, provenance, checklist; editors get the form', async () => {
+  const { itemDetail } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'W', icon_path: null, icon_title: null, hide_name: false, position: 0 };
+  const item = { id: 'i', category_id: 'A', title: 'T', created_at: '', status: 'sold', acquired_from: '<b>Dealer</b>',
+    departed_to: 'Buyer', departed_on: '2026-12-01', included: ['box', 'service_cards'] } as any;
+  const edit = itemDetail(cat, [], item, [], [], [], [], editorA);
+  assert.match(edit, /<h1>T<\/h1><p><span class="status">Sold<\/span><\/p>/);
+  assert.match(edit, /<section class="section" id="status"><h2>Status and provenance<\/h2>/);
+  assert.match(edit, /Came from<\/dt><dd>&lt;b&gt;Dealer&lt;\/b&gt;/);
+  assert.match(edit, /Went to<\/dt><dd>Buyer, Dec 1, 2026/);
+  assert.match(edit, /Included<\/dt><dd>Box, Service cards/);
+  assert.match(edit, /<form method="post" action="\/c\/A\/i\/status"/);
+  assert.match(edit, /<option value="sold" selected>Sold<\/option>/);
+  assert.match(edit, /name="included" value="box" checked/);
+  assert.doesNotMatch(edit, /name="included" value="papers" checked/);
+  const view = itemDetail(cat, [], { ...item, status: 'owned', included: [] }, [], [], [], [], member);
+  assert.doesNotMatch(view, /class="status"|action="\/c\/A\/i\/status"/);
+  assert.match(view, /Included<\/dt><dd>Nothing recorded/);
+});

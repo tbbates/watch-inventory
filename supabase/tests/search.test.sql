@@ -54,6 +54,8 @@ insert into public.item_valuations (item_id, amount, currency, as_of, source, no
 insert into public.service_records (item_id, serviced_on, serviced_by, work_done, created_by) values
   ('10000000-0000-0000-0000-0000000000a1', '2026-05-01', 'Rolex Dallas', 'Replaced mainspring', '00000000-0000-0000-0000-000000000001'),
   ('10000000-0000-0000-0000-0000000000c3', '2026-05-01', 'Secret shop', 'Hairspring', '00000000-0000-0000-0000-000000000001');
+update public.items set acquired_from = 'Grandfather Joe', departed_to = 'Cousin Ann' where id = '10000000-0000-0000-0000-0000000000a1';
+update public.items set acquired_from = 'Secret estate' where id = '10000000-0000-0000-0000-0000000000c3';
 
 set local role authenticated;
 
@@ -77,6 +79,10 @@ select pg_temp.check((select count(*) = 1 and bool_and(kind = 'item' and item_id
   and snippet like 'Service: Rolex Dallas: %<mark>mainspring</mark>%') from public.search_collection('mainspring')),
   'service records are searched');
 select pg_temp.check((select count(*) = 1 from public.search_collection('dallas')), 'service shop is searched');
+select pg_temp.check((select count(*) = 1 and bool_and(snippet like 'Came from: %<mark>Grandfather</mark>%')
+  from public.search_collection('grandfather')), 'provenance is searched');
+select pg_temp.check((select count(*) = 1 and bool_and(snippet like 'Went to: %<mark>Ann</mark>%')
+  from public.search_collection('ann')), 'who it went to is searched');
 
 -- Snippets escape stored HTML; only <mark> survives.
 select pg_temp.check((select snippet = 'Tank &lt;script&gt;alert(1)&lt;/script&gt;'

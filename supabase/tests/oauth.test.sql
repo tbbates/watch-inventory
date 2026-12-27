@@ -141,6 +141,7 @@ select pg_temp.attempt(format('delete from %s where true', t)) from unnest(array
   'public.journal_sources', 'public.item_tags', 'public.attachments', 'public.items', 'public.item_valuations', 'public.service_records', 'storage.objects']) t;
 select pg_temp.attempt($q$update public.service_records set work_done = 'Changed' where true$q$);
 select pg_temp.attempt($q$update public.items set next_service_due = '2030-01-01' where true$q$);
+select pg_temp.attempt($q$update public.items set status = 'sold' where true$q$);
 select pg_temp.attempt($q$update public.items set title = 'Renamed' where true$q$);
 select pg_temp.fails($q$insert into public.items (category_id, title) values ('a0000000-0000-0000-0000-000000000001', 'New')$q$, 'create item');
 select pg_temp.fails($q$insert into public.item_values (item_id, field_id, value_text)
@@ -160,6 +161,7 @@ select pg_temp.check((select count(*) = 2 from public.attachments), 'attachments
 select pg_temp.check((select count(*) = 1 from public.item_valuations), 'valuations survive');
 select pg_temp.check((select count(*) = 1 from public.service_records where work_done = 'Overhaul'), 'service records survive unchanged');
 select pg_temp.check(not exists (select from public.items where next_service_due is not null), 'service dates unchanged');
+select pg_temp.check(not exists (select from public.items where status <> 'owned'), 'status unchanged');
 select pg_temp.check((select count(*) = 4 from public.items where title <> 'Renamed'), 'items survive unrenamed');
 select pg_temp.check((select count(*) = 1 from storage.objects where bucket_id = 'watch-photos'), 'storage objects survive');
 set local role authenticated;
