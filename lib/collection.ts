@@ -1,10 +1,11 @@
 import { categoryAttachments, itemAttachments, removeAttachmentFiles } from './attachments.ts';
 import { ensure, html, HttpError, noCache, redirect } from './http.ts';
 import type { Database } from './http.ts';
-import { attachmentDisposition, canEdit, canView, displayFieldValue, InputError, itemFromForm, tableColumns, uuid, value } from './model.ts';
+import { attachmentDisposition, canEdit, canView, displayFieldValue, dueSoon, InputError, itemFromForm, tableColumns, uuid, value } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member } from './model.ts';
 import { categoryTags, tagsForItems, visibleTags } from './tags.ts';
 import { collectionTotals, itemValuations } from './valuations.ts';
+import { serviceRecords } from './service.ts';
 import { categoryGrid, itemDetail, itemForm, itemJournal, itemList, page } from './views.ts';
 import { xlsx } from './xlsx.ts';
 import type { Cell } from './xlsx.ts';
@@ -58,8 +59,15 @@ function rawValues(fields: CategoryField[], form: FormData): Map<string, ItemVal
 }
 
 export async function chooser(db: Database, member: Member) {
-  const [categories, totals] = await Promise.all([db.from('categories').select('*').order('position'), collectionTotals(db)]);
-  return html(page('My Collection', categoryGrid(member, (ensure(categories) ?? []) as Category[], totals), member));
+  const today = new Date().toISOString().slice(0, 10);
+  const ahead = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
+  const [categories, totals, due] = await Promise.all([
+    db.from('categories').select('*').order('position'), collectionTotals(db),
+    db.from('items').select('id, category_id, title, created_at, next_service_due, warranty_ends')
+      .or(`next_service_due.lte.${ahead},warranty_ends.lte.${ahead}`),
+  ]);
+  return html(page('My Collection', categoryGrid(member, (ensure(categories) ?? []) as Category[], totals,
+    dueSoon((ensure(due) ?? []) as Item[], today)), member));
 }
 
 // Items in a category filtered by q= and ordered by sort=, shared by the list and export.
@@ -152,7 +160,7 @@ export async function itemGet(db: Database, member: Member, categoryId: string, 
   }
   requireViewer(member, categoryId);
   const item = await getItem(db, id, categoryId);
-  const [values, photos, entries, attachments, tags, allTags, valuations] = await Promise.all([
+  const [values, photos, entries, attachments, tags, allTags, valuations, service] = await Promise.all([
     getValues(db, id),
     db.from('item_photos').select('*').eq('item_id', id).order('is_cover', { ascending: false }).order('created_at'),
     getEntries(db, id),
@@ -160,10 +168,11 @@ export async function itemGet(db: Database, member: Member, categoryId: string, 
     tagsForItems(db, [id]),
     canEdit(member, categoryId) ? visibleTags(db) : Promise.resolve([]),
     itemValuations(db, id),
+    serviceRecords(db, id),
   ]);
   return html(page(item.title, itemDetail(category, fields, item, ensure(values) as ItemValue[],
     ensure(photos) as ItemPhoto[], ensure(entries) as Entry[], ensure(attachments) as Attachment[], member,
-    url.searchParams.get('message')?.slice(0, 240), tags.get(id) ?? [], allTags, valuations), member));
+    url.searchParams.get('message')?.slice(0, 240), tags.get(id) ?? [], allTags, valuations, service), member));
 }
 
 export async function itemPost(db: Database, member: Member, categoryId: string, id: string, action: string, form: FormData, request: Request, entryId?: string) {
