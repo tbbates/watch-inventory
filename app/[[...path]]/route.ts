@@ -36,6 +36,7 @@ export async function GET(request: Request) {
 
     const db = await database();
     const member = await currentMember(db);
+    if (member && member.mfa !== 'ok') return redirect('/mfa');
     if (section === 'blog') return await blogGet(db, member, parts);
     if (section === 'media' && p2 && uuid(p2)) return await photoGet(db, member, p1, p2);
     if (section === 'icon' && uuid(p1)) return await iconGet(db, member, p1);

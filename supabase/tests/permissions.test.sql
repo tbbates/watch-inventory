@@ -251,6 +251,29 @@ select pg_temp.check_permission(not exists (select from public.categories where 
   'owner can add and remove categories');
 
 -- TAP output for supabase test db (pg_prove). An assertion raises on failure.
+-- Sign-up is by invitation only once the collection has members.
+reset role;
+select pg_temp.denied($q$insert into auth.users (id, email)
+  values ('00000000-0000-0000-0000-000000000007', 'stranger@example.test')$q$, 'uninvited sign-up is refused');
+insert into public.collection_invites (email) values ('later@example.test');
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000008', 'Later@example.test');
+select pg_temp.check_permission(exists (select from auth.users where email = 'Later@example.test'),
+  'invited sign-up is allowed, ignoring case');
+
+-- Once the owner has a verified authenticator, owner rights need an aal2 session.
+insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at)
+  values (gen_random_uuid(), '00000000-0000-0000-0000-000000000001', 'Phone', 'totp', 'verified', now(), now());
+set local role authenticated;
+select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test');
+select pg_temp.check_permission(not exists (select from public.categories),
+  'owner with an authenticator gets no owner rights at aal1');
+select pg_temp.denied($q$insert into public.categories (name, position) values ('Aal1', 9)$q$,
+  'owner at aal1 cannot create categories');
+select set_config('request.jwt.claims', jsonb_build_object('sub', '00000000-0000-0000-0000-000000000001',
+  'email', 'owner@example.test', 'role', 'authenticated', 'aal', 'aal2')::text, true);
+select pg_temp.check_permission((select count(*) from public.categories where name in ('Alpha', 'Beta', 'Gamma')) = 3,
+  'owner at aal2 keeps owner rights');
+
 select '1..1' as tap
 union all select 'ok 1 - Zeit Safe database permissions';
 rollback;

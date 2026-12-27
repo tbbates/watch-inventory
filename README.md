@@ -53,6 +53,8 @@ returning user_id, email, role;
 
 The owner signs in, creates an access invitation for each recipient's email and intended role, and shares the app's signup URL with that recipient. Recipients sign up with the invited email address and confirm it.
 
+Sign-up is by invitation only. Once the owner exists, the database refuses any new Auth user, including one added in the Supabase dashboard, whose email has no pending invitation. On first sign-in the owner must set up an authenticator app (TOTP), and owner rights then need a two-factor session. Members can turn two-factor on under **Two-factor**. Add a second authenticator as a backup. If every authenticator is lost, delete the user's MFA factor in the Supabase dashboard under **Authentication → Users**, then sign in and set up a new one.
+
 ## Production release
 
 1. Provision the production Supabase project. Use its project reference for migrations and its matching API URL and publishable key for the app. Keep the SQL migrations under `supabase/migrations/`. The workflow runs `supabase db push --remote="$SUPABASE_PROJECT_REF" --yes` with the Supabase CLI. See [Supabase hosted CLI targets](https://supabase.com/docs/guides/local-development/local-and-hosted-projects).
