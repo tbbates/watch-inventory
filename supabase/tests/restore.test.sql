@@ -38,6 +38,8 @@ returns jsonb language sql as $$
     'values', (select coalesce(jsonb_agg(to_jsonb(t) order by item_id, field_id), '[]') from public.item_values t),
     'valuations', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.item_valuations t),
     'service', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.service_records t),
+    'wear', (select coalesce(jsonb_agg(to_jsonb(t) order by item_id, worn_on), '[]') from public.wear_log t),
+    'accuracy', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.accuracy_checks t),
     'tags', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.tags t),
     'item_tags', (select coalesce(jsonb_agg(to_jsonb(t) order by item_id, tag_id), '[]') from public.item_tags t),
     'photos', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.item_photos t),
@@ -60,14 +62,19 @@ insert into public.members (user_id, email, role) values
 
 -- Fixtures replace the seeded categories so the snapshot holds only them.
 delete from public.categories;
-insert into public.categories (id, name, position, icon_path, icon_title, hide_name) values
-  ('a0000000-0000-0000-0000-000000000001', 'Alpha', 0, 'a0000000-0000-0000-0000-000000000001/aaaaaaaa-0000-0000-0000-000000000001.png', 'A', true);
+insert into public.categories (id, name, position, icon_path, icon_title, hide_name, tracks_accuracy) values
+  ('a0000000-0000-0000-0000-000000000001', 'Alpha', 0, 'a0000000-0000-0000-0000-000000000001/aaaaaaaa-0000-0000-0000-000000000001.png', 'A', true, true);
 insert into public.category_fields (id, category_id, label, field_type, options, position, required) values
   ('f0000000-0000-0000-0000-0000000000fa', 'a0000000-0000-0000-0000-000000000001', 'Metal', 'select', '{Gold,Steel}', 0, true);
 insert into public.items (id, category_id, title, created_at, next_service_due, warranty_ends,
   status, acquired_from, departed_to, departed_on, included) values
   ('10000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-000000000001', 'Alpha item', '2026-01-02T03:04:05Z',
    '2027-05-01', '2028-06-01', 'loaned', 'Dealer', 'Friend', '2026-11-01', array['box', 'service_cards']);
+insert into public.wear_log (item_id, worn_on, created_by, created_at) values
+  ('10000000-0000-0000-0000-0000000000a1', '2026-12-01', '00000000-0000-0000-0000-000000000002', '2026-12-01T20:00:00Z');
+insert into public.accuracy_checks (id, item_id, checked_on, seconds_per_day, note, created_by, created_at) values
+  ('a1000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1', '2026-12-02', -1.5, 'Bench',
+   '00000000-0000-0000-0000-000000000002', '2026-12-02T09:00:00Z');
 insert into public.service_records (id, item_id, serviced_on, serviced_by, cost, currency, work_done, accuracy_spd, created_by, created_at) values
   ('90000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1', '2026-03-01', 'Shop', 450, 'USD',
    'Full service', 2.5, '00000000-0000-0000-0000-000000000002', '2026-03-02T00:00:00Z');
@@ -137,6 +144,7 @@ select pg_temp.check((select (r ->> 'journal_sources')::int = 1 from dry), 'dry 
 select pg_temp.check((select (r ->> 'tags')::int = 1 and (r ->> 'item_tags')::int = 1 from dry), 'dry run counts tags');
 select pg_temp.check((select (r ->> 'valuations')::int = 1 from dry), 'dry run counts valuations');
 select pg_temp.check((select (r ->> 'service')::int = 1 from dry), 'dry run counts service records');
+select pg_temp.check((select (r ->> 'wear')::int = 1 and (r ->> 'accuracy')::int = 1 from dry), 'dry run counts wear and accuracy');
 select pg_temp.check((select (r ->> 'items')::int = 1 and (r ->> 'attachments')::int = 2 and (r ->> 'journal')::int = 1
   and (r ->> 'grants_restored')::int = 1 and (r ->> 'grants_as_invites')::int = 1 from dry), 'dry run counts');
 select pg_temp.check((select r -> 'removed_categories' = '["Seeded"]' from dry), 'dry run lists replaced categories');
@@ -163,12 +171,13 @@ delete from public.member_categories;
 set local role authenticated;
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test');
 select public.restore_collection(jsonb_build_object('version', 2,
-  'categories', (select manifest -> 'categories' from expected),
+  'categories', jsonb_build_array((select manifest -> 'categories' -> 0 from expected) - 'tracks_accuracy'),
   'items', jsonb_build_array((select manifest -> 'items' -> 0 from expected) - 'status' - 'included'
     - 'acquired_from' - 'departed_to' - 'departed_on')), true);
 reset role;
 select pg_temp.check((select status = 'owned' and included = '{}' and acquired_from is null from public.items),
   'old backups restore as owned');
+select pg_temp.check((select not tracks_accuracy from public.categories), 'old backups restore categories without accuracy tracking');
 
 select '1..1' as tap
 union all select 'ok 1 - Zeit Safe restore round trip';

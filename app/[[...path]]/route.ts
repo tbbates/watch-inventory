@@ -15,6 +15,7 @@ import { itemTagPost, tagsGet, tagsPost } from '../../lib/tags.ts';
 import { itemValuationPost } from '../../lib/valuations.ts';
 import { itemServicePost } from '../../lib/service.ts';
 import { remindersGet } from '../../lib/reminders.ts';
+import { itemAccuracyPost, itemWearPost, rotationGet } from '../../lib/wear.ts';
 import { issuePage } from '../../lib/views.ts';
 
 export const runtime = 'nodejs';
@@ -70,6 +71,7 @@ export async function GET(request: Request) {
     if (section === 'sharing' && !p1) return await sharingGet(db, member, request, url);
     if (section === 'tags' && !p2) return await tagsGet(db, member, p1, url);
     if (section === 'search' && !p1) return await searchGet(db, member, url);
+    if (section === 'rotation' && !p1) return await rotationGet(db, member, url);
     if (section === 'report' && !p1) return await reportGet(db, member);
     if (section === 'export' && !p1) return await exportCollection(db, member);
     if (section === 'restore' && !p1) return restoreGet(member);
@@ -105,6 +107,8 @@ export async function POST(request: Request) {
     if (section === 'c' && uuid(p1)) {
       if (p2 === 'attachments') return await attachmentPost(db, member, p1, null, p3 ?? '', p4 ?? '', form, url);
       if (uuid(p2) && p3 === 'attachments') return await attachmentPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form, url);
+      if (uuid(p2) && p3 === 'wear' && !p5) return await itemWearPost(db, member, p1, p2, p4 ?? '', form);
+      if (uuid(p2) && p3 === 'accuracy') return await itemAccuracyPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form);
       if (uuid(p2) && p3 === 'service') return await itemServicePost(db, member, p1, p2, p4 ?? '', p5 ?? '', form);
       if (uuid(p2) && p3 === 'valuations') return await itemValuationPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form);
       if (uuid(p2) && p3 === 'tags') return await itemTagPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form);

@@ -47,7 +47,8 @@ export async function categoriesPost(db: Database, member: Member, parts: string
   if (!action) {
     const name = value(form, 'name', 80);
     if (!name) throw new InputError('Enter a category name.');
-    ensure(await db.from('categories').update({ name, hide_name: form.has('hide_name'), icon_title: value(form, 'icon_title', 120) || null }).eq('id', id));
+    ensure(await db.from('categories').update({ name, hide_name: form.has('hide_name'), icon_title: value(form, 'icon_title', 120) || null,
+      tracks_accuracy: form.has('tracks_accuracy') }).eq('id', id));
     return redirect(`/categories/${id}?message=Saved.`);
   }
   if (action === 'remove-icon') {

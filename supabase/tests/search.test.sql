@@ -56,6 +56,10 @@ insert into public.service_records (item_id, serviced_on, serviced_by, work_done
   ('10000000-0000-0000-0000-0000000000c3', '2026-05-01', 'Secret shop', 'Hairspring', '00000000-0000-0000-0000-000000000001');
 update public.items set acquired_from = 'Grandfather Joe', departed_to = 'Cousin Ann' where id = '10000000-0000-0000-0000-0000000000a1';
 update public.items set acquired_from = 'Secret estate' where id = '10000000-0000-0000-0000-0000000000c3';
+update public.categories set tracks_accuracy = true;
+insert into public.accuracy_checks (item_id, checked_on, seconds_per_day, note, created_by) values
+  ('10000000-0000-0000-0000-0000000000a1', '2026-12-01', 4, 'Checked on the Weishi timegrapher', '00000000-0000-0000-0000-000000000001'),
+  ('10000000-0000-0000-0000-0000000000c3', '2026-12-01', 4, 'Secret timegrapher', '00000000-0000-0000-0000-000000000001');
 
 set local role authenticated;
 
@@ -83,6 +87,8 @@ select pg_temp.check((select count(*) = 1 and bool_and(snippet like 'Came from: 
   from public.search_collection('grandfather')), 'provenance is searched');
 select pg_temp.check((select count(*) = 1 and bool_and(snippet like 'Went to: %<mark>Ann</mark>%')
   from public.search_collection('ann')), 'who it went to is searched');
+select pg_temp.check((select count(*) = 1 and bool_and(snippet like 'Accuracy note: %<mark>Weishi</mark>%')
+  from public.search_collection('weishi')), 'accuracy notes are searched');
 
 -- Snippets escape stored HTML; only <mark> survives.
 select pg_temp.check((select snippet = 'Tank &lt;script&gt;alert(1)&lt;/script&gt;'
