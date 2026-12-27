@@ -18,6 +18,40 @@ export type CategoryField = {
 export type Item = { id: string; category_id: string; title: string; created_at: string };
 export type Tag = { id: string; name: string };
 
+// Insurance report: the fields an insurer asks for, by label, in this order.
+const reportKeys = ['Manufacturer', 'Model', 'Reference', 'Serial number', 'Purchase date', 'Purchase price', 'Current value'];
+
+export function reportDetails(fields: CategoryField[], values: ItemValue[]) {
+  const byField = new Map(values.map((v) => [v.field_id, v]));
+  const shown = (f: CategoryField) => displayFieldValue(f, byField.get(f.id));
+  const byLabel = new Map(fields.map((f) => [f.label.toLowerCase(), f]));
+  const key = reportKeys.filter((label) => byLabel.has(label.toLowerCase()) || label === 'Current value')
+    .map((label): [string, string] => {
+      const f = byLabel.get(label.toLowerCase());
+      const v = f ? shown(f) : '';
+      return [label, v || (label === 'Current value' ? 'Not recorded' : '')];
+    });
+  const keyLabels = new Set(reportKeys.map((l) => l.toLowerCase()));
+  const other = fields.filter((f) => !keyLabels.has(f.label.toLowerCase()))
+    .map((f): [string, string] => [f.label, shown(f)]).filter(([, v]) => v !== '');
+  return { key, other };
+}
+
+// Total of "Purchase price" money fields, per currency, sorted by currency.
+export function purchaseTotals(fields: CategoryField[], values: ItemValue[]) {
+  const price = new Set(fields.filter((f) => f.field_type === 'money' && f.label.toLowerCase() === 'purchase price').map((f) => f.id));
+  const totals = new Map<string, number>();
+  for (const v of values) {
+    if (!price.has(v.field_id) || v.value_number == null) continue;
+    const currency = v.value_currency || 'USD';
+    totals.set(currency, Math.round(((totals.get(currency) ?? 0) + Number(v.value_number)) * 100) / 100);
+  }
+  return [...totals].sort(([a], [b]) => a.localeCompare(b));
+}
+
+export const money = (amount: number, currency: string) =>
+  new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'code' }).format(amount);
+
 // Who may connect Claude (the MCP connector): the owner, or a member who can edit somewhere.
 export function canConnect(member: Member) {
   return member.role === 'owner' || Object.values(member.access ?? {}).includes('editor');

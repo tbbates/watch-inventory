@@ -1,4 +1,4 @@
-import { canEdit, dateLabel, displayFieldValue, escape as e, isImageName, tableColumns } from './model.ts';
+import { canEdit, dateLabel, displayFieldValue, escape as e, isImageName, money, tableColumns } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member, Post, Tag } from './model.ts';
 import { Marked } from 'marked';
 
@@ -75,7 +75,8 @@ export function issuePage(status: number, message: string, member?: Member | nul
 
 export function categoryGrid(member: Member, categories: Category[]) {
   return `<div class="page-heading"><h1>My Collection</h1>
-  ${member.role === 'owner' ? '<a class="button secondary" href="/categories">Manage categories</a>' : ''}</div>
+  <div class="inline-actions"><a class="button secondary" href="/report">Insurance report</a>
+  ${member.role === 'owner' ? '<a class="button secondary" href="/categories">Manage categories</a>' : ''}</div></div>
   ${categories.length ? `<div class="category-grid">${categories.map((c) => {
     const iconOnly = c.hide_name && c.icon_path;
     return `<a class="category-card" href="/c/${c.id}"${iconOnly ? ` aria-label="${e(c.name)}"` : ''}>
@@ -175,7 +176,8 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
       }).join('')}</div>`;
   const pages = Math.ceil(total / pageSize);
 
-  return `<div class="page-heading"><h1>${e(category.name)}</h1>${addButton}</div>
+  return `<div class="page-heading"><h1>${e(category.name)}</h1><div class="inline-actions">
+    <a class="button secondary" href="/c/${category.id}/report">Insurance report</a>${addButton}</div></div>
   <section id="collection" data-hx-history="false">
   <form class="filters" action="/c/${category.id}" method="get" data-hx-get="/c/${category.id}" data-hx-target="#collection" data-hx-select="#collection"
     data-hx-swap="outerHTML" data-hx-push-url="true">
@@ -325,7 +327,8 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
         <button class="button secondary">Remove selected</button></form>` : ''}</section>
       ${editable ? photoUpload(`/c/${category.id}/${item.id}/upload`, true) : ''}
     </div><div><p class="manufacturer">${e(category.name)}</p><h1>${e(item.title)}</h1>
-      ${editable ? `<p><a class="button secondary" href="/c/${category.id}/${item.id}/edit">Edit item</a></p>` : ''}
+      <p class="inline-actions">${editable ? `<a class="button secondary" href="/c/${category.id}/${item.id}/edit">Edit item</a>` : ''}
+        <a class="button secondary" href="/c/${category.id}/${item.id}/report">Insurance report</a></p>
       ${specs.length ? `<h2>Details</h2><dl class="specs">${specs.map(([k, val]) => `<div><dt>${e(k)}</dt><dd>${e(val)}</dd></div>`).join('')}</dl>` : ''}
       ${tagsSection(`/c/${category.id}/${item.id}/tags`, tags, allTags, editable)}
     </div>
@@ -540,4 +543,41 @@ export function consentPage(authorizationId: string, client: { name: string; uri
     <form method="post" action="/oauth/consent">${id}<input type="hidden" name="decision" value="approve"><button class="button">Allow</button></form>
     <form method="post" action="/oauth/consent">${id}<input type="hidden" name="decision" value="deny"><button class="button secondary">Deny</button></form>
     </div></section>`, member);
+}
+
+export type ReportItem = {
+  item: Item; category: Category; details: { key: [string, string][]; other: [string, string][] };
+  photos: ItemPhoto[]; documents: Attachment[];
+};
+export type Report = { title: string; generated: string; email: string; totals: [string, number][]; items: ReportItem[] };
+
+const specList = (rows: [string, string][]) => rows.length
+  ? `<dl class="specs">${rows.map(([k, v]) => `<div><dt>${e(k)}</dt><dd>${e(v || '—')}</dd></div>`).join('')}</dl>` : '';
+
+function reportItem({ item, category, details, photos, documents }: ReportItem) {
+  const shots = [...photos].sort((a, b) => Number(b.is_cover) - Number(a.is_cover)).slice(0, 4);
+  const receipts = documents.filter((d) => d.path && isImageName(d.filename));
+  const others = documents.filter((d) => !receipts.includes(d));
+  return `<section class="report-item"><h2>${e(item.title)}</h2><p class="muted">${e(category.name)}</p>
+    ${shots.length ? `<div class="report-photos">${shots.map((p) => `<img src="${photoUrl(p)}" alt="${e(p.filename)}">`).join('')}</div>` : ''}
+    ${specList(details.key)}${specList(details.other)}
+    ${documents.length ? `<h3>Receipts and documents</h3>
+      ${others.length ? `<ul>${others.map((d) => d.url
+        ? `<li><a href="${e(d.url)}" rel="noopener noreferrer">${e(d.label || d.url)}</a> <span class="muted">${e(d.url)}</span></li>`
+        : `<li>${e(d.label || d.filename)}</li>`).join('')}</ul>` : ''}
+      ${receipts.map((d) => `<figure class="report-receipt"><img src="/files/${d.id}?view" alt="${e(d.filename)}"><figcaption>${e(d.label || d.filename)}</figcaption></figure>`).join('')}` : ''}
+  </section>`;
+}
+
+export function reportPage(report: Report, member: Member) {
+  const count = `${report.items.length} ${report.items.length === 1 ? 'item' : 'items'}`;
+  return page(report.title, `<div class="report">
+    <div class="page-heading no-print"><p class="muted">Use your browser's print dialog and choose Save as PDF.</p>
+      <button type="button" class="button" data-print>Print / Save as PDF</button></div>
+    <section class="report-cover"><h1>${e(report.title)}</h1>
+      <dl class="specs"><div><dt>Prepared</dt><dd>${e(report.generated)}</dd></div><div><dt>Account</dt><dd>${e(report.email)}</dd></div>
+      <div><dt>Items</dt><dd>${count}</dd></div>
+      ${report.totals.map(([currency, amount]) => `<div><dt>Purchase total (${e(currency)})</dt><dd>${e(money(amount, currency))}</dd></div>`).join('')}</dl></section>
+    ${report.items.length ? report.items.map(reportItem).join('') : '<p class="muted">No items to report.</p>'}
+  </div>`, member);
 }

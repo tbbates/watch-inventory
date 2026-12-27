@@ -13,6 +13,10 @@ for (const link of document.querySelectorAll('.sidebar nav a')) {
 }
 
 document.addEventListener('click', (event) => {
+  if (event.target instanceof Element && event.target.closest('[data-print]')) window.print();
+});
+
+document.addEventListener('click', (event) => {
   if (!(event.target instanceof Element) || !event.target.closest('.sidebar-toggle')) return;
   const collapsed = document.documentElement.classList.toggle('sidebar-collapsed');
   try { localStorage.setItem('sidebar', collapsed ? 'collapsed' : 'open'); } catch {}

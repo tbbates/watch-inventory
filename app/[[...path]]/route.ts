@@ -9,6 +9,7 @@ import { iconGet, photoAction, photoGet, photosRemove, upload } from '../../lib/
 import { InputError, safeNext, uuid } from '../../lib/model.ts';
 import { sharingGet, sharingPost } from '../../lib/sharing.ts';
 import { consentGet, consentPost } from '../../lib/oauth.ts';
+import { reportGet } from '../../lib/report.ts';
 import { searchGet } from '../../lib/search.ts';
 import { itemTagPost, tagsGet, tagsPost } from '../../lib/tags.ts';
 import { issuePage } from '../../lib/views.ts';
@@ -57,12 +58,15 @@ export async function GET(request: Request) {
     if (section === 'categories') return await categoriesGet(db, member, parts, url);
     if (section === 'c' && uuid(p1)) {
       if (!p2) return await categoryList(db, member, p1, url.searchParams);
+      if (p2 === 'report' && !p3) return await reportGet(db, member, p1);
+      if (uuid(p2) && p3 === 'report') return await reportGet(db, member, p1, p2);
       if (p2 === 'export' && !p3) return await categoryExport(db, member, p1, url.searchParams);
       if (p2 === 'new' || (uuid(p2) && (!p3 || p3 === 'edit'))) return await itemGet(db, member, p1, p2, p3, url);
     }
     if (section === 'sharing' && !p1) return await sharingGet(db, member, request, url);
     if (section === 'tags' && !p2) return await tagsGet(db, member, p1, url);
     if (section === 'search' && !p1) return await searchGet(db, member, url);
+    if (section === 'report' && !p1) return await reportGet(db, member);
     if (section === 'export' && !p1) return await exportCollection(db, member);
     if (section === 'restore' && !p1) return restoreGet(member);
     throw new HttpError(404, 'Check the address or go back to the collection.');
