@@ -21,12 +21,13 @@ export type Tag = { id: string; name: string };
 // Insurance report: the fields an insurer asks for, by label, in this order.
 const reportKeys = ['Manufacturer', 'Model', 'Reference', 'Serial number', 'Purchase date', 'Purchase price', 'Current value'];
 
-export function reportDetails(fields: CategoryField[], values: ItemValue[]) {
+export function reportDetails(fields: CategoryField[], values: ItemValue[], current?: Valuation) {
   const byField = new Map(values.map((v) => [v.field_id, v]));
   const shown = (f: CategoryField) => displayFieldValue(f, byField.get(f.id));
   const byLabel = new Map(fields.map((f) => [f.label.toLowerCase(), f]));
   const key = reportKeys.filter((label) => byLabel.has(label.toLowerCase()) || label === 'Current value')
     .map((label): [string, string] => {
+      if (label === 'Current value' && current) return [label, `${valuationAmount(current)} (${sourceLabels[current.source]}, ${dateLabel(current.as_of)})`];
       const f = byLabel.get(label.toLowerCase());
       const v = f ? shown(f) : '';
       return [label, v || (label === 'Current value' ? 'Not recorded' : '')];
@@ -51,6 +52,66 @@ export function purchaseTotals(fields: CategoryField[], values: ItemValue[]) {
 
 export const money = (amount: number, currency: string) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'code' }).format(amount);
+export const signedMoney = (amount: number, currency: string) => (amount > 0 ? '+' : '') + money(amount, currency);
+
+export type ValuationSource = 'appraisal' | 'market';
+export const sourceLabels: Record<ValuationSource, string> = { appraisal: 'Appraisal', market: 'Market check' };
+export type Valuation = {
+  id: string; item_id: string; amount: string | number; currency: string; as_of: string;
+  source: ValuationSource; note: string | null; created_at: string;
+};
+export type Price = { amount: number; currency: string };
+export const valuationAmount = (v: Valuation) => money(Number(v.amount), v.currency);
+
+// "Purchase price" money values, by item id.
+export function purchasePrices(fields: CategoryField[], values: ItemValue[]) {
+  const price = new Set(fields.filter((f) => f.field_type === 'money' && f.label.toLowerCase() === 'purchase price').map((f) => f.id));
+  const out = new Map<string, Price>();
+  for (const v of values) {
+    if (price.has(v.field_id) && v.value_number != null) out.set(v.item_id!, { amount: Number(v.value_number), currency: v.value_currency || 'USD' });
+  }
+  return out;
+}
+
+export type ValueSummary = { rows: { currency: string; value: number; gain: number | null }[]; valued: number; atCost: number; missing: number };
+
+// Totals per currency, no conversion. An item without a valuation counts at its
+// purchase price. Gain is current value less purchase price, only for items
+// valued in the currency they were bought in.
+export function valueTotals(itemIds: string[], purchases: Map<string, Price>, current: Map<string, Price>): ValueSummary {
+  const cents = new Map<string, { value: number; gain: number | null }>();
+  const summary: ValueSummary = { rows: [], valued: 0, atCost: 0, missing: 0 };
+  for (const id of itemIds) {
+    const now = current.get(id);
+    const paid = purchases.get(id);
+    const used = now ?? paid;
+    if (!used) { summary.missing++; continue; }
+    if (now) summary.valued++; else summary.atCost++;
+    const row = cents.get(used.currency) ?? { value: 0, gain: null };
+    row.value += Math.round(used.amount * 100);
+    if (now && paid && paid.currency === now.currency) row.gain = (row.gain ?? 0) + Math.round(now.amount * 100) - Math.round(paid.amount * 100);
+    cents.set(used.currency, row);
+  }
+  summary.rows = [...cents].sort(([a], [b]) => a.localeCompare(b))
+    .map(([currency, r]) => ({ currency, value: r.value / 100, gain: r.gain === null ? null : r.gain / 100 }));
+  return summary;
+}
+
+export function valuationFromForm(form: FormData, today = new Date().toISOString().slice(0, 10)) {
+  const amount = value(form, 'amount', 20);
+  const currency = value(form, 'currency', 3).toUpperCase();
+  const as_of = value(form, 'as_of', 10);
+  const source = value(form, 'source', 20);
+  if (!/^\d{1,10}(\.\d{1,2})?$/.test(amount) || !/^[A-Z]{3}$/.test(currency)) {
+    throw new InputError('Enter an amount and a three-letter currency.');
+  }
+  const date = new Date(as_of);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(as_of) || Number.isNaN(+date) || date.toISOString().slice(0, 10) !== as_of || as_of > today) {
+    throw new InputError('Enter a valid as-of date, today or earlier.');
+  }
+  if (source !== 'appraisal' && source !== 'market') throw new InputError('Choose appraisal or market check.');
+  return { amount, currency, as_of, source: source as ValuationSource, note: value(form, 'note', 500) || null };
+}
 
 // Who may connect Claude (the MCP connector): the owner, or a member who can edit somewhere.
 export function canConnect(member: Member) {

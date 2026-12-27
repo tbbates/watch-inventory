@@ -1,8 +1,9 @@
 import { getCategory, getItem } from './collection.ts';
 import { ensure, html } from './http.ts';
 import type { Database } from './http.ts';
-import { dateLabel, purchaseTotals, reportDetails } from './model.ts';
-import type { Attachment, Category, CategoryField, Item, ItemPhoto, ItemValue, Member } from './model.ts';
+import { dateLabel, purchasePrices, purchaseTotals, reportDetails, valueTotals } from './model.ts';
+import type { Attachment, Category, CategoryField, Item, ItemPhoto, ItemValue, Member, Valuation } from './model.ts';
+import { currentPrices } from './valuations.ts';
 import { reportPage } from './views.ts';
 
 // .in() lists go in the URL; keep each request short.
@@ -25,12 +26,14 @@ export async function reportGet(db: Database, member: Member, categoryId?: strin
     items = (ensure(await db.from('items').select('*').order('title')) ?? []) as Item[];
   }
   const ids = items.map((i) => i.id);
-  const [fields, values, photos, documents] = await Promise.all([
+  const [fields, values, photos, documents, current] = await Promise.all([
     db.from('category_fields').select('*').in('category_id', categories.map((c) => c.id)).order('position'),
     byItems<ItemValue>(ids, (chunk) => db.from('item_values').select('*').in('item_id', chunk)),
     byItems<ItemPhoto>(ids, (chunk) => db.from('item_photos').select('*').in('item_id', chunk).order('created_at')),
     byItems<Attachment>(ids, (chunk) => db.from('attachments').select('*').in('item_id', chunk).is('entry_id', null).order('created_at')),
+    byItems<Valuation>(ids, (chunk) => db.from('item_current_valuations').select('*').in('item_id', chunk)),
   ]);
+  const currentByItem = new Map(current.map((v) => [v.item_id, v]));
   const allFields = (ensure(fields) ?? []) as CategoryField[];
   const byCategory = new Map(categories.map((c) => [c.id, c]));
   const order = new Map(categories.map((c, i) => [c.id, i]));
@@ -38,7 +41,8 @@ export async function reportGet(db: Database, member: Member, categoryId?: strin
     .sort((a, b) => order.get(a.category_id)! - order.get(b.category_id)! || a.title.localeCompare(b.title))
     .map((item) => ({
       item, category: byCategory.get(item.category_id)!,
-      details: reportDetails(allFields.filter((f) => f.category_id === item.category_id), values.filter((v) => v.item_id === item.id)),
+      details: reportDetails(allFields.filter((f) => f.category_id === item.category_id), values.filter((v) => v.item_id === item.id),
+        currentByItem.get(item.id)),
       photos: photos.filter((p) => p.item_id === item.id),
       documents: documents.filter((d) => d.item_id === item.id),
     }));
@@ -46,5 +50,6 @@ export async function reportGet(db: Database, member: Member, categoryId?: strin
   return html(reportPage({
     title: `Insurance report: ${scope}`, generated: dateLabel(new Date().toISOString()), email: member.email,
     totals: purchaseTotals(allFields, values), items: reportItems,
+    values: valueTotals(reportItems.map((r) => r.item.id), purchasePrices(allFields, values), currentPrices(current)),
   }, member));
 }

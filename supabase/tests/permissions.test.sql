@@ -94,6 +94,13 @@ insert into public.item_tags (item_id, tag_id) values
   ('10000000-0000-0000-0000-0000000000a1', '60000000-0000-0000-0000-0000000000ab'),
   ('10000000-0000-0000-0000-0000000000b2', '60000000-0000-0000-0000-0000000000ab');
 
+-- Valuations: two on Alpha (newest by as-of date wins), one each on Beta and Gamma.
+insert into public.item_valuations (id, item_id, amount, currency, as_of, source, created_by) values
+  ('80000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1', 1200, 'USD', '2026-06-01', 'appraisal', '00000000-0000-0000-0000-000000000001'),
+  ('80000000-0000-0000-0000-0000000000a2', '10000000-0000-0000-0000-0000000000a1', 1000, 'USD', '2026-01-01', 'market', '00000000-0000-0000-0000-000000000001'),
+  ('80000000-0000-0000-0000-0000000000b2', '10000000-0000-0000-0000-0000000000b2', 500, 'EUR', '2026-01-01', 'market', '00000000-0000-0000-0000-000000000001'),
+  ('80000000-0000-0000-0000-0000000000c3', '10000000-0000-0000-0000-0000000000c3', 900, 'USD', '2026-01-01', 'market', '00000000-0000-0000-0000-000000000001');
+
 -- Invites: unconfirmed (no match), new (editor on Alpha).
 insert into public.collection_invites (email) values ('unconfirmed@example.test'), ('new@example.test');
 insert into public.invite_categories (email, category_id, role) values
@@ -115,6 +122,8 @@ set local storage.operation = 'storage.object.get_authenticated';
 select pg_temp.denied('select * from public.items', 'anonymous item reads');
 select pg_temp.denied('select * from public.journal_entries', 'anonymous journal reads');
 select pg_temp.denied('select * from public.member_categories', 'anonymous grant reads');
+select pg_temp.denied('select * from public.item_valuations', 'anonymous valuation reads');
+select pg_temp.denied('select * from public.item_current_valuations', 'anonymous current value reads');
 select pg_temp.denied('select public.claim_collection_invite()', 'anonymous invite claims');
 select pg_temp.denied($q$select public.set_item_cover('20000000-0000-0000-0000-000000000002')$q$, 'anonymous cover changes');
 select pg_temp.check_permission((select array_agg(slug) from public.published_blog_posts) = array['published'],
@@ -284,12 +293,40 @@ select pg_temp.check_permission((select count(*) from public.item_tags where ite
   'non-owners cannot remove view-only tags, rename or delete tags');
 set local role authenticated;
 
+-- Valuations as the member (editor on Alpha, viewer on Beta).
+select pg_temp.check_permission((select count(*) from public.item_valuations) = 3, 'member sees valuations in granted categories only');
+select pg_temp.check_permission((select array_agg(amount::text order by item_id) from public.item_current_valuations)
+  = array['1200.00', '500.00'], 'current value is the newest by as-of date, Gamma hidden');
+insert into public.item_valuations (item_id, amount, currency, as_of, source, note)
+  values ('10000000-0000-0000-0000-0000000000a1', 1100, 'USD', '2026-03-01', 'market', 'Older check');
+select pg_temp.check_permission((select created_by from public.item_valuations where note = 'Older check')
+  = '00000000-0000-0000-0000-000000000002', 'editor adds a valuation, credited to them');
+select pg_temp.check_permission((select amount from public.item_current_valuations where item_id = '10000000-0000-0000-0000-0000000000a1')
+  = 1200, 'a value added with an older date does not become current');
+select pg_temp.denied($q$insert into public.item_valuations (item_id, amount, currency, as_of, source, created_by)
+  values ('10000000-0000-0000-0000-0000000000a1', 1, 'USD', '2026-01-01', 'market', '00000000-0000-0000-0000-000000000001')$q$,
+  'created_by cannot be set');
+select pg_temp.denied($q$insert into public.item_valuations (item_id, amount, currency, as_of, source)
+  values ('10000000-0000-0000-0000-0000000000b2', 1, 'EUR', '2026-01-01', 'market')$q$, 'viewer cannot add valuations');
+select pg_temp.denied($q$insert into public.item_valuations (item_id, amount, currency, as_of, source)
+  values ('10000000-0000-0000-0000-0000000000c3', 1, 'USD', '2026-01-01', 'market')$q$, 'member cannot value ungranted items');
+select pg_temp.denied($q$update public.item_valuations set amount = 1 where true$q$, 'valuations are never updated');
+delete from public.item_valuations where id = '80000000-0000-0000-0000-0000000000b2';
+delete from public.item_valuations where id = '80000000-0000-0000-0000-0000000000a2';
+reset role;
+select pg_temp.check_permission(exists (select from public.item_valuations where id = '80000000-0000-0000-0000-0000000000b2')
+  and not exists (select from public.item_valuations where id = '80000000-0000-0000-0000-0000000000a2'),
+  'editor deletes Alpha valuations, viewer cannot delete Beta ones');
+set local role authenticated;
+
 -- Viewer of Beta only: never sees tag names used only elsewhere.
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000003', 'viewer@example.test');
 select pg_temp.check_permission((select array_agg(name order by name) from public.tags) = array['shared'],
   'a Beta viewer sees only tags on Beta items');
 select pg_temp.check_permission((select array_agg(item_id::text) from public.item_tags) = array['10000000-0000-0000-0000-0000000000b2'],
   'a Beta viewer sees only Beta item tags');
+select pg_temp.check_permission((select array_agg(id::text) from public.item_valuations) = array['80000000-0000-0000-0000-0000000000b2'],
+  'a Beta viewer sees only Beta valuations');
 
 -- Owner sees and manages everything.
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test');
@@ -310,9 +347,13 @@ select public.merge_tags('60000000-0000-0000-0000-0000000000a1', '60000000-0000-
 select pg_temp.check_permission(not exists (select from public.tags where name = 'alpha-only')
   and (select count(*) from public.item_tags where tag_id = '60000000-0000-0000-0000-0000000000ab') = 2,
   'owner renames and merges tags');
+select pg_temp.check_permission((select count(*) from public.item_current_valuations) = 3, 'owner sees every current value');
 delete from public.tags where name = 'gamma-only';
 select pg_temp.check_permission(not exists (select from public.item_tags where tag_id = '60000000-0000-0000-0000-0000000000c3'),
   'owner deletes a tag and its uses');
+delete from public.items where id = '10000000-0000-0000-0000-0000000000c3';
+select pg_temp.check_permission(not exists (select from public.item_valuations where id = '80000000-0000-0000-0000-0000000000c3'),
+  'deleting an item removes its valuations');
 
 -- TAP output for supabase test db (pg_prove). An assertion raises on failure.
 -- Sign-up is by invitation only once the collection has members.

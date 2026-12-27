@@ -16,6 +16,7 @@ const tables: [string, string, string[]][] = [
   ['fields', 'category_fields', ['id']],
   ['items', 'items', ['id']],
   ['values', 'item_values', ['item_id', 'field_id']],
+  ['valuations', 'item_valuations', ['id']],
   ['tags', 'tags', ['id']],
   ['item_tags', 'item_tags', ['item_id', 'tag_id']],
   ['photos', 'item_photos', ['id']],

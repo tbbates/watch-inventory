@@ -81,6 +81,8 @@ insert into public.attachments (id, item_id, url, label) values
   ('40000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1', 'https://example.test/manual', 'Manual');
 insert into storage.objects (bucket_id, name) values
   ('watch-photos', '10000000-0000-0000-0000-0000000000a1/one.jpg');
+insert into public.item_valuations (item_id, amount, currency, as_of, source, created_by) values
+  ('10000000-0000-0000-0000-0000000000a1', 5000, 'USD', '2026-01-01', 'market', '00000000-0000-0000-0000-000000000001');
 
 set local role authenticated;
 
@@ -134,11 +136,13 @@ insert into public.attachments (item_id, url, label) values ('10000000-0000-0000
 
 -- No deletes anywhere, no edits outside the journal.
 select pg_temp.attempt(format('delete from %s where true', t)) from unnest(array['public.journal_entries',
-  'public.journal_sources', 'public.item_tags', 'public.attachments', 'public.items', 'storage.objects']) t;
+  'public.journal_sources', 'public.item_tags', 'public.attachments', 'public.items', 'public.item_valuations', 'storage.objects']) t;
 select pg_temp.attempt($q$update public.items set title = 'Renamed' where true$q$);
 select pg_temp.fails($q$insert into public.items (category_id, title) values ('a0000000-0000-0000-0000-000000000001', 'New')$q$, 'create item');
 select pg_temp.fails($q$insert into public.item_values (item_id, field_id, value_text)
   values ('10000000-0000-0000-0000-0000000000a1', 'f0000000-0000-0000-0000-0000000000fa', 'x')$q$, 'item values');
+select pg_temp.fails($q$insert into public.item_valuations (item_id, amount, currency, as_of, source)
+  values ('10000000-0000-0000-0000-0000000000a1', 1, 'USD', '2026-01-01', 'market')$q$, 'add a valuation');
 select pg_temp.fails($q$select public.set_item_cover('20000000-0000-0000-0000-0000000000a1')$q$, 'set cover');
 select pg_temp.fails($q$select public.merge_tags('60000000-0000-0000-0000-0000000000a1', (select id from public.tags where name = 'from-claude'))$q$, 'merge tags');
 
@@ -147,6 +151,7 @@ select pg_temp.check((select count(*) = 5 from public.journal_entries), 'journal
 select pg_temp.check((select count(*) = 4 from public.journal_sources), 'sources survive');
 select pg_temp.check((select count(*) = 2 from public.item_tags), 'item tags survive');
 select pg_temp.check((select count(*) = 2 from public.attachments), 'attachments survive');
+select pg_temp.check((select count(*) = 1 from public.item_valuations), 'valuations survive');
 select pg_temp.check((select count(*) = 4 from public.items where title <> 'Renamed'), 'items survive unrenamed');
 select pg_temp.check((select count(*) = 1 from storage.objects where bucket_id = 'watch-photos'), 'storage objects survive');
 set local role authenticated;
