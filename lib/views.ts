@@ -1,4 +1,4 @@
-import { accuracyWarning, canEdit, dateLabel, displayFieldValue, dueText, signedSeconds, todayIn, wearStats, escape as e, includedLabels, isImageName, money, showChoices, statusLabels, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
+import { accuracyWarning, canEdit, dateLabel, displayFieldValue, dueText, signedSeconds, todayAction, todayIn, usedWord, wearStats, escape as e, includedLabels, isImageName, money, showChoices, statusLabels, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
 import type { AccuracyCheck, Attachment, Category, RotationRow, CategoryField, DueRow, Entry, Item, ItemPhoto, ItemValue, Member, Post, Price, ServiceRecord, Tag, Valuation, ValueSummary } from './model.ts';
 import { Marked } from 'marked';
 
@@ -195,6 +195,7 @@ export function categoryEditor(category?: Category, fields: CategoryField[] = []
       <label>Icon title (tooltip and alt text for the icon)<input name="icon_title" value="${e(category.icon_title ?? '')}" maxlength="120"></label>
       <label class="check"><input type="checkbox" name="hide_name"${category.hide_name && category.icon_path ? ' checked' : ''}${category.icon_path ? '' : ' disabled'}> Show only the icon (hide the name on the collection)</label>
       ${category.icon_path ? '' : '<p class="muted">Upload an icon below to turn this on.</p>'}
+      <label>Today Action Text<input name="today_action" value="${e(category.today_action ?? '')}" maxlength="60" placeholder="Wore it today"></label>
       <label class="check"><input type="checkbox" name="tracks_accuracy"${category.tracks_accuracy ? ' checked' : ''}> Track accuracy in seconds per day (watches)</label>
       <button class="button secondary">Save</button></form>
     <section class="section"><h2>Icon</h2>
@@ -232,7 +233,7 @@ function collectionLink(categoryId: string, params: URLSearchParams, updates: Re
 }
 
 export function itemList(member: Member, category: Category, fields: CategoryField[], items: Item[], values: ItemValue[], photos: ItemPhoto[], params: URLSearchParams, total: number, pageNumber: number, pageSize: number, attachments: Attachment[] = [],
-  tags = new Map<string, Tag[]>(), filterTags: Tag[] = [], summary?: ValueSummary) {
+  tags = new Map<string, Tag[]>(), filterTags: Tag[] = [], summary?: ValueSummary, wornToday = new Set<string>()) {
   const table = params.get('view') === 'table';
   const columns = tableColumns(fields, params);
   const chosen = params.getAll('cols');
@@ -248,6 +249,7 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
   const covers = new Map<string, ItemPhoto>();
   for (const p of photos) if (!covers.has(p.item_id) || p.is_cover) covers.set(p.item_id, p);
   const editable = canEdit(member, category.id);
+  const listUrl = `/c/${category.id}${params.size ? `?${params}` : ''}`;
   const addButton = editable ? `<a class="button" href="/c/${category.id}/new">Add to ${e(category.name)}</a>` : '';
 
   const contents = !items.length
@@ -258,9 +260,10 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
         ${columns.map((f) => `<td>${e(displayFieldValue(f, byItem.get(item.id)?.get(f.id)))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
       : `<div class="gallery">${items.map((item) => {
         const cover = covers.get(item.id);
-        return `<a href="/c/${category.id}/${item.id}" class="watch-card"><div class="watch-frame">${cover
+        return `<div class="card-wrap"><a href="/c/${category.id}/${item.id}" class="watch-card"><div class="watch-frame">${cover
           ? `<img src="${thumbUrl(cover)}" alt="${e(item.title)}" loading="lazy">` : '<span class="photo-placeholder">No photo</span>'}</div>
-          <div class="watch-caption"><h2>${e(item.title)}</h2>${statusBadge(item)}${tagLabels(tags.get(item.id))}</div></a>`;
+          <div class="watch-caption"><h2>${e(item.title)}</h2>${statusBadge(item)}${tagLabels(tags.get(item.id))}</div></a>${editable && (item.status ?? 'owned') === 'owned'
+          ? cornerWear(`/c/${category.id}/${item.id}`, wornToday.has(item.id), todayAction(category), listUrl) : ''}</div>`;
       }).join('')}</div>`;
   const pages = Math.ceil(total / pageSize);
 
@@ -485,19 +488,29 @@ function serviceSection(base: string, item: Item, records: ServiceRecord[], edit
       ${serviceFields(today, undefined, tracksAccuracy)}<button class="button secondary">Add record</button></form></details>` : ''}</section>`;
 }
 
-function wearButton(base: string, worn: boolean, next = '') {
-  const back = next ? `<input type="hidden" name="next" value="${e(next)}">` : '';
+const nextInput = (next: string) => (next ? `<input type="hidden" name="next" value="${e(next)}">` : '');
+
+function wearButton(base: string, worn: boolean, label: string, next = '') {
   return worn
-    ? `<span class="muted">Worn today</span> <form method="post" action="${base}/wear/undo" class="inline-form">${back}<button class="text-button">Undo</button></form>`
-    : `<form method="post" action="${base}/wear">${back}<button class="button">Wore it today</button></form>`;
+    ? `<span class="muted">Done: ${e(label)}</span> <form method="post" action="${base}/wear/undo" class="inline-form">${nextInput(next)}<button class="text-button">Undo</button></form>`
+    : `<form method="post" action="${base}/wear">${nextInput(next)}<button class="button">${e(label)}</button></form>`;
 }
 
-function wearSection(base: string, item: Item, dates: string[], editable: boolean) {
+// Corner toggle on gallery cards; sits beside the card link, not inside it.
+function cornerWear(base: string, worn: boolean, label: string, next: string) {
+  const text = worn ? `Undo: ${label}` : label;
+  return `<form method="post" action="${base}/wear${worn ? '/undo' : ''}" class="corner-action">${nextInput(next)}<button class="corner-button" aria-pressed="${worn}" aria-label="${e(text)}" title="${e(text)}">
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button></form>`;
+}
+
+function wearSection(base: string, item: Item, dates: string[], editable: boolean, category: Category) {
+  const label = todayAction(category);
+  const used = usedWord(category);
   const s = wearStats(dates, todayIn());
-  return `<section class="section" id="wear"><h2>Wear</h2>
-    ${editable && (item.status ?? 'owned') === 'owned' ? wearButton(base, s.wornToday) : ''}
-    <dl class="specs"><div><dt>Times worn</dt><dd>${s.total}</dd></div>
-    <div><dt>Last worn</dt><dd>${s.last ? e(dateLabel(s.last)) : 'Never'}</dd></div>
+  return `<section class="section" id="wear"><h2>${used === 'worn' ? 'Wear' : 'Use'}</h2>
+    ${editable && (item.status ?? 'owned') === 'owned' ? wearButton(base, s.wornToday, label) : ''}
+    <dl class="specs"><div><dt>Times ${used}</dt><dd>${s.total}</dd></div>
+    <div><dt>Last ${used}</dt><dd>${s.last ? e(dateLabel(s.last)) : 'Never'}</dd></div>
     <div><dt>Last 30 days</dt><dd>${s.last30}</dd></div><div><dt>Last 90 days</dt><dd>${s.last90}</dd></div></dl></section>`;
 }
 
@@ -522,13 +535,14 @@ function accuracySection(base: string, checks: AccuracyCheck[], service: Service
 
 export function rotationPage(rows: RotationRow[], categories: Category[], selected: string, member: Member) {
   const next = selected ? `/rotation?c=${selected}` : '/rotation';
+  const byId = new Map(categories.map((c) => [c.id, c]));
   return `<div class="page-heading"><h1>Rotation</h1></div>
   <form method="get" action="/rotation" class="inline-actions"><label>Category <select name="c">${option('All', '', selected)}${categories
     .map((c) => option(c.name, c.id, selected)).join('')}</select></label><button class="button secondary">Show</button></form>
-  ${rows.length ? `<ul class="admin-list rotation">${rows.map((r) => `<li><span><a href="/c/${e(r.item.category_id)}/${e(r.item.id)}">${e(r.item.title)}</a>
-    <span class="muted">${r.daysSince === null ? 'Never worn' : r.daysSince === 0 ? 'Worn today' : `${r.daysSince} ${r.daysSince === 1 ? 'day' : 'days'} since worn`},
+  ${rows.length ? `<ul class="admin-list rotation">${rows.map((r) => { const used = usedWord(byId.get(r.item.category_id)); return `<li><span><a href="/c/${e(r.item.category_id)}/${e(r.item.id)}">${e(r.item.title)}</a>
+    <span class="muted">${r.daysSince === null ? `Never ${used}` : r.daysSince === 0 ? `${used === 'worn' ? 'Worn' : 'Used'} today` : `${r.daysSince} ${r.daysSince === 1 ? 'day' : 'days'} since ${used}`},
     ${r.last90} in 90 days${r.accuracy === null ? '' : `, ${e(signedSeconds(r.accuracy))}`}</span></span>
-    ${canEdit(member, r.item.category_id) ? wearButton(`/c/${e(r.item.category_id)}/${e(r.item.id)}`, r.wornToday, next) : ''}</li>`).join('')}</ul>`
+    ${canEdit(member, r.item.category_id) ? wearButton(`/c/${e(r.item.category_id)}/${e(r.item.id)}`, r.wornToday, todayAction(byId.get(r.item.category_id)), next) : ''}</li>`; }).join('')}</ul>`
     : '<p class="muted">No owned items to rotate.</p>'}`;
 }
 
@@ -552,7 +566,7 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
     </div>
   </div>${statusSection(`/c/${category.id}/${item.id}/status`, item, editable)}
   ${valueSection(`/c/${category.id}/${item.id}/valuations`, valuations, purchasePrices(fields, values.map((v) => ({ ...v, item_id: item.id }))).get(item.id), editable)}
-  ${wearSection(`/c/${category.id}/${item.id}`, item, wear, editable)}
+  ${wearSection(`/c/${category.id}/${item.id}`, item, wear, editable, category)}
   ${category.tracks_accuracy ? accuracySection(`/c/${category.id}/${item.id}/accuracy`, accuracy, service, editable) : ''}
   ${serviceSection(`/c/${category.id}/${item.id}/service`, item, service, editable, category.tracks_accuracy)}
   ${attachmentsSection(`/c/${category.id}/${item.id}/attachments`, attachments.filter((a) => !a.entry_id), editable)}

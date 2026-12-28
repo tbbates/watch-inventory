@@ -675,7 +675,7 @@ test('item page: wear button and undo for editors, accuracy only where tracked',
   assert.match(fresh, /action="\/c\/A\/i\/accuracy\/k1\/delete"/);
   assert.match(fresh, /name="accuracy_spd"/, 'service form asks for accuracy');
   const worn = itemDetail(watchCat, [], item, [], [], [], [], editorA, '', [], [], [], [], [today], []);
-  assert.match(worn, /Worn today[\s\S]*action="\/c\/A\/i\/wear\/undo"/);
+  assert.match(worn, /Done: Wore it today[\s\S]*action="\/c\/A\/i\/wear\/undo"/);
   const ring = itemDetail(ringCat, [], item, [], [], [], [], editorA, '', [], [], [], [], [], checks);
   assert.doesNotMatch(ring, /id="accuracy"|name="accuracy_spd"/);
   assert.match(ring, /Wore it today/);
@@ -708,6 +708,33 @@ test('category editor offers accuracy tracking; Due soon shows accuracy warnings
   const item = { id: 'i', category_id: 'A', title: 'Sub', created_at: '' };
   const html = categoryGrid(member, [watchCat], undefined, [], [{ item, average: -12.3 }]);
   assert.match(html, /Due soon[\s\S]*href="\/c\/A\/i#accuracy">Sub<\/a>[\s\S]*Running -12\.3 s\/day/);
+});
+
+test('category Today Action Text replaces Wore it today', async () => {
+  const { categoryEditor, itemDetail, itemList, rotationPage } = await import('../lib/views.ts');
+  const rodCat = { ...ringCat, id: 'A', name: 'Rods', today_action: 'Fished <with> it today' };
+  assert.match(categoryEditor(rodCat), /<label>Today Action Text<input name="today_action" value="Fished &lt;with&gt; it today" maxlength="60"/);
+  assert.match(categoryEditor(watchCat), /name="today_action" value="" maxlength="60" placeholder="Wore it today"/);
+  const item = { id: 'i', category_id: 'A', title: 'T', created_at: '', status: 'owned' } as any;
+  assert.match(itemDetail(rodCat, [], item, [], [], [], [], editorA), /<button class="button">Fished &lt;with&gt; it today<\/button>/);
+  const row = { item, last: null, daysSince: null, last90: 0, wornToday: false, accuracy: null };
+  assert.match(rotationPage([row], [rodCat], '', editorA), /Fished &lt;with&gt; it today<\/button>/);
+  // Custom text switches worn wording to used.
+  const rod = itemDetail(rodCat, [], item, [], [], [], [], editorA);
+  assert.match(rod, /<h2>Use<\/h2>[\s\S]*<dt>Times used<\/dt>[\s\S]*<dt>Last used<\/dt>/);
+  assert.doesNotMatch(rod, /worn|Wear</i);
+  const rows = [row, { ...row, daysSince: 0 }, { ...row, daysSince: 3 }];
+  assert.match(rotationPage(rows, [rodCat], '', member), /Never used[\s\S]*Used today[\s\S]*3 days since used/);
+  assert.match(itemDetail(watchCat, [], item, [], [], [], [], editorA), /<h2>Wear<\/h2>[\s\S]*<dt>Times worn<\/dt>/);
+  // Gallery corner toggle: posts wear, or undo when already done today.
+  const params = new URLSearchParams({ q: 'x' });
+  const list = itemList(editorA, rodCat, [], [item], [], [], params, 1, 1, 50);
+  assert.match(list, /<form method="post" action="\/c\/A\/i\/wear" class="corner-action"><input type="hidden" name="next" value="\/c\/A\?q=x">/);
+  assert.match(list, /<button class="corner-button" aria-pressed="false" aria-label="Fished &lt;with&gt; it today" title="Fished &lt;with&gt; it today">/);
+  const done = itemList(editorA, rodCat, [], [item], [], [], params, 1, 1, 50, [], undefined, [], undefined, new Set(['i']));
+  assert.match(done, /action="\/c\/A\/i\/wear\/undo" class="corner-action"[\s\S]*aria-pressed="true" aria-label="Undo: Fished/);
+  assert.doesNotMatch(itemList(member, rodCat, [], [item], [], [], params, 1, 1, 50), /corner-action/, 'viewers get no toggle');
+  assert.doesNotMatch(itemList(editorA, rodCat, [], [{ ...item, status: 'sold' }], [], [], params, 1, 1, 50), /corner-action/);
 });
 
 test('page head links the manifest, touch icon and theme color', async () => {
