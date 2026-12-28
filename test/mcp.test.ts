@@ -160,3 +160,48 @@ test('import_photos_from_urls refuses private and http addresses before any io',
   assert.match(out.results[1].reason, /https/);
   assert.deepEqual(calls, []);
 });
+
+test('connector text never assumes the collection is watches', async () => {
+  const { instructions, definitions } = await import('../lib/mcp/tools.ts');
+  for (const text of [instructions, ...definitions.map((d) => d.description)]) assert.ok(!/\bwatch/i.test(text), text);
+});
+
+test('merge_items: schema, destructive and not idempotent', async () => {
+  const { schemas, definitions } = await import('../lib/mcp/tools.ts');
+  const keep_item_id = '10000000-0000-0000-0000-00000000000a';
+  const drop_item_id = '10000000-0000-0000-0000-00000000000d';
+  assert.deepEqual(schemas.merge.parse({ keep_item_id, drop_item_id }).take_from_drop, []);
+  assert.equal(schemas.merge.safeParse({ keep_item_id, drop_item_id: 'x' }).success, false);
+  assert.equal(schemas.merge.safeParse({ keep_item_id, drop_item_id, take_from_drop: ['x'.repeat(101)] }).success, false);
+  const def = definitions.find((d) => d.name === 'merge_items');
+  assert.ok(def);
+  assert.deepEqual(def.annotations, { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
+});
+
+test('merge_items maps labels to picks and calls merge_items', async () => {
+  const { tools } = await import('../lib/mcp/tools.ts');
+  const K = '10000000-0000-0000-0000-00000000000a';
+  const D = '10000000-0000-0000-0000-00000000000d';
+  const rows: Record<string, unknown> = {
+    items: { id: K, title: 'Keep', category_id: 'A', categories: { name: 'Things' } },
+    category_fields: [{ id: 'f1', category_id: 'A', label: 'Dial color', field_type: 'text', options: null, position: 0, required: false }],
+  };
+  // Every builder call returns the chain; awaiting it yields the table's rows.
+  const chain = (table: string): any => new Proxy({}, {
+    get: (_, key) => key === 'then' ? (resolve: (v: unknown) => void) => resolve({ data: rows[table], error: null }) : () => chain(table),
+  });
+  const calls: unknown[] = [];
+  const db = { from: chain, rpc: async (name: string, args: unknown) => { calls.push([name, args]); return { data: K, error: null }; } };
+  const owner = { user_id: 'o', email: 'o', role: 'owner', access: {} } as any;
+  const out = await tools.merge_items({ db: db as any, member: owner, origin: 'https://z.test' },
+    { keep_item_id: K, drop_item_id: D, take_from_drop: ['dial color', 'title'] });
+  assert.deepEqual(calls, [['merge_items', { p_keep: K, p_drop: D, p_picks: { title: 'drop', fields: { f1: 'drop' } } }]]);
+  assert.equal(out.item_id, K);
+  assert.equal(out.merged, D);
+  assert.match(out.link, new RegExp(`^https://z.test/c/A/${K}`));
+  await assert.rejects(tools.merge_items({ db: db as any, member: owner, origin: 'https://z.test' },
+    { keep_item_id: K, drop_item_id: D, take_from_drop: ['Strap'] }), /No detail named "Strap"/);
+  const viewer = { user_id: 'v', email: 'v', role: 'member', access: { A: 'viewer' } } as any;
+  await assert.rejects(tools.merge_items({ db: db as any, member: viewer, origin: 'https://z.test' },
+    { keep_item_id: K, drop_item_id: D, take_from_drop: [] }), /edit access/);
+});

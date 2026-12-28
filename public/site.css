@@ -231,7 +231,7 @@ th { color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .
 .home-features h2 { font-size: 1.35rem; margin: 0 0 .35rem; }
 .home-features p { margin: 0; color: var(--muted); }
 .privacy { max-width: 44rem; }
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.visually-hidden, input.visually-hidden { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .inline-form { display: inline; margin: 0; }
 .rotation li { gap: 1rem; }
 .rotation li > span > .muted { display: block; margin-top: .2rem; font-size: .9rem; }

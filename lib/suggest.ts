@@ -163,8 +163,8 @@ async function runSuggestions(db: Database, member: Member, categoryId: string) 
     const credential = { provider: stored.provider, apiKey };
     found = filterSuggestions(await fetchSuggestions(profile, credential), profile).slice(0, 5);
   } catch (error) {
-    const { name, status } = error as { name?: string; status?: number };
-    console.error('Suggestions run failed', name, status);
+    const { name, status, message } = error as { name?: string; status?: number; message?: string };
+    console.error('Suggestions run failed', stored.provider, name, status, message);
     await releaseRun(db, categoryId, cached);
     return `Couldn't get suggestions. Try again.`;
   }

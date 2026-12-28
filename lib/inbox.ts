@@ -1,8 +1,8 @@
 import { ensure, html, HttpError, noCache, redirect } from './http.ts';
 import type { Database } from './http.ts';
-import { canEdit, InputError, isImageName, uuid, value } from './model.ts';
+import { canEdit, InputError, isImageName, safeNext, uuid, value } from './model.ts';
 import type { Member } from './model.ts';
-import { extensions } from './photo-fetch.ts';
+import { checkImageUrl, extensions, fetchImage, FetchRefused, filenameFromUrl } from './photo-fetch.ts';
 import type { ImageMime } from './photo-fetch.ts';
 import { inboxPage, page } from './views.ts';
 
@@ -178,6 +178,27 @@ async function editableItems(db: Database, member: Member) {
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
+// POST /photos/url: fetch into the inbox, then to the item's photos when one is given.
+async function photoFromUrl(db: Database, member: Member, form: FormData) {
+  const next = safeNext(value(form, 'next', 2000)) || '/photos';
+  const done = (message: string) => redirect(`${next}?${new URLSearchParams({ message })}`);
+  let id: string;
+  try {
+    // fetchImage does not validate; checkImageUrl must run first.
+    const url = checkImageUrl(value(form, 'url', 2000));
+    const { bytes, mime } = await fetchImage(url);
+    id = await saveToInbox(db, member.user_id, bytes, mime, filenameFromUrl(url, mime));
+  } catch (error) {
+    if (error instanceof FetchRefused) return done(error.message);
+    console.error('Photo from URL failed', (error as { code?: string }).code);
+    return done("Couldn't save that photo. Try again.");
+  }
+  const item = value(form, 'item', 36);
+  if (!uuid(item)) return done('Photo added to your inbox.');
+  const [result] = await moveInboxPhotos(db, member, [id], { kind: 'photos', item_id: item });
+  return done(result.moved ? (result.warning ?? 'Photo added.') : `Saved to your Photos inbox; ${result.reason}`);
+}
+
 // GET /photos
 export async function photosGet(db: Database, member: Member, url: URL) {
   const [photos, items, posts] = await Promise.all([
@@ -191,6 +212,7 @@ export async function photosGet(db: Database, member: Member, url: URL) {
 
 // POST /photos/upload (prepare, complete, thumb) and /photos/move
 export async function photosPost(db: Database, member: Member, action: string, form: FormData) {
+  if (action === 'url') return await photoFromUrl(db, member, form);
   const bucket = db.storage.from(INBOX);
   if (action === 'upload') {
     const stage = value(form, 'stage');

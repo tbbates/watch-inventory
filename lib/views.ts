@@ -3,6 +3,7 @@ import type { AccuracyCheck, Attachment, Category, RotationRow, CategoryField, D
 import { providers } from './ai-providers.ts';
 import type { Provider } from './ai-providers.ts';
 import type { InboxPhoto } from './inbox.ts';
+import type { MergeCounts } from './merge.ts';
 import type { Suggestion } from './suggest.ts';
 import { Marked } from 'marked';
 
@@ -144,17 +145,26 @@ function valueSummaryLine(s?: ValueSummary) {
     : ` (${e(gainText(r))})`}`).join(', ')}${notes ? ` <span class="muted">${e(notes)}.</span>` : ''}</p>`;
 }
 
+// Sortable tables: site.js sorts by data-sort when present, else the cell text.
+const sortHead = (label: string) => `<th><button type="button" class="text-button" data-sort>${e(label)}</button></th>`;
+const sortKey = (key: string | number | null | undefined) => key == null || key === '' ? '' : ` data-sort="${e(String(key))}"`;
+const fieldSortKey = (field: CategoryField, v: ItemValue | undefined) => !v ? ''
+  : field.field_type === 'money' || field.field_type === 'number' ? sortKey(v.value_number)
+  : field.field_type === 'date' ? sortKey(v.value_date)
+  : field.field_type === 'boolean' ? sortKey(v.value_bool ? 1 : 0) : '';
+
 function valueTable(categories: Category[], totals?: CollectionTotals) {
   if (!totals?.overall.rows.length) return '';
-  const cells = (s: ValueSummary) => `<td>${s.rows.map((r) => e(money(r.value, r.currency))).join('<br>')}</td>
-    <td>${s.rows.map((r) => e(gainText(r)) || '—').join('<br>')}</td>`;
+  const single = (s: ValueSummary, key: 'value' | 'gain') => s.rows.length === 1 ? sortKey(s.rows[0][key]) : '';
+  const cells = (s: ValueSummary) => `<td${single(s, 'value')}>${s.rows.map((r) => e(money(r.value, r.currency))).join('<br>')}</td>
+    <td${single(s, 'gain')}>${s.rows.map((r) => e(gainText(r)) || '—').join('<br>')}</td>`;
   const rows = categories.flatMap((c) => {
     const s = totals.byCategory.get(c.id);
     return s?.rows.length ? [`<tr><td><a href="/c/${c.id}">${e(c.name)}</a></td>${cells(s)}</tr>`] : [];
   });
   const notes = valueNotes(totals.overall);
   return `<section class="section"><h2>Value</h2><div class="table-wrap"><table class="value-table">
-    <thead><tr><th>Category</th><th>Current value</th><th>Gain or loss</th></tr></thead>
+    <thead><tr>${sortHead('Category')}${sortHead('Current value')}${sortHead('Gain or loss')}</tr></thead>
     <tbody>${rows.join('')}</tbody><tfoot><tr><th>Overall</th>${cells(totals.overall)}</tr></tfoot></table></div>
     <p class="muted">Gain or loss compares current value with purchase price, for items valued in the currency they were bought in.${notes ? ` ${e(notes)}.` : ''}</p></section>`;
 }
@@ -265,9 +275,9 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
   const contents = !items.length
     ? `<div class="empty"><h2>${total === 0 && !params.get('q') && !params.get('tag') && !params.get('show') ? `No items in ${e(category.name)} yet` : 'No matching items'}</h2>${addButton}</div>`
     : table
-      ? `<div class="table-wrap"><table><thead><tr><th>Name</th>${columns.map((f) => `<th>${e(f.label)}</th>`).join('')}</tr></thead>
+      ? `<div class="table-wrap"><table><thead><tr>${sortHead('Name')}${columns.map((f) => sortHead(f.label)).join('')}</tr></thead>
         <tbody>${items.map((item) => `<tr><td><a href="/c/${category.id}/${item.id}">${e(item.title)}</a>${statusBadge(item)}${tagChips(tags.get(item.id))}</td>
-        ${columns.map((f) => `<td>${e(displayFieldValue(f, byItem.get(item.id)?.get(f.id)))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+        ${columns.map((f) => { const v = byItem.get(item.id)?.get(f.id); return `<td${fieldSortKey(f, v)}>${e(displayFieldValue(f, v))}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`
       : `<div class="gallery">${items.map((item) => {
         const cover = covers.get(item.id);
         return `<div class="card-wrap"><a href="/c/${category.id}/${item.id}" class="watch-card"><div class="watch-frame">${cover
@@ -385,8 +395,8 @@ export function inboxPage(photos: InboxPhoto[], items: { id: string; label: stri
     <button class="button secondary" name="action" value="delete" data-confirm="Delete the selected photos?">Delete selected</button></form>`
     : '<p>No photos yet. Photos you add here stay private to you until you move them.</p>';
   return `<div class="page-heading"><h1>Photos</h1></div>${message ? notice(message) : ''}
-  <p>Add photos here, then move them to a watch, a journal entry or an attachment. Only you can see them.</p>
-  ${photoUpload('/photos/upload', true)}${move}`;
+  <p>Add photos here, then move them to an item, a journal entry or an attachment. Only you can see them.</p>
+  ${photoUpload('/photos/upload', true)}${photoFromUrl('/photos')}${move}`;
 }
 
 export function itemForm(category: Category, fields: CategoryField[], current?: { item: Item; values: ItemValue[] }, message = '') {
@@ -409,6 +419,14 @@ export function photoUpload(endpoint: string, multiple: boolean) {
     ${multiple ? '<label class="button secondary">Take a photo<input type="file" name="camera" accept="image/*" capture="environment" class="visually-hidden"></label>' : ''}
     <button class="button secondary">Upload</button><progress hidden></progress><p class="upload-status" role="status"></p>
     <noscript>Enable JavaScript to upload photos.</noscript></form>`;
+}
+
+// Server fetches the image; with an item it goes straight to that item's photos.
+export function photoFromUrl(next: string, itemId?: string) {
+  return `<form class="upload-form" method="post" action="/photos/url"><input type="hidden" name="next" value="${e(next)}">
+    ${itemId ? `<input type="hidden" name="item" value="${itemId}">` : ''}
+    <label>Photo from a URL<input type="url" name="url" placeholder="https://" maxlength="2000" required></label>
+    <button class="button secondary">Add</button></form>`;
 }
 
 function photoActions(categoryId: string, item: Item, photo: ItemPhoto) {
@@ -487,8 +505,8 @@ function valueSection(base: string, history: Valuation[], paid: Price | undefine
       <span class="muted">as of ${e(dateLabel(current.as_of))}, ${e(sourceLabels[current.source])}</span>
       ${gain === null ? '' : `<span>${e(signedMoney(Math.round(gain * 100) / 100, current.currency))} since purchase</span>`}</p>`
       : '<p class="muted">No value recorded.</p>'}
-    ${history.length ? `<div class="table-wrap"><table><thead><tr><th>As of</th><th>Value</th><th>Source</th><th>Note</th>${editable ? '<th></th>' : ''}</tr></thead>
-      <tbody>${history.map((v) => `<tr><td>${e(dateLabel(v.as_of))}</td><td>${e(valuationAmount(v))}</td><td>${e(sourceLabels[v.source])}</td><td>${e(v.note)}</td>
+    ${history.length ? `<div class="table-wrap"><table><thead><tr>${sortHead('As of')}${sortHead('Value')}${sortHead('Source')}${sortHead('Note')}${editable ? '<th></th>' : ''}</tr></thead>
+      <tbody>${history.map((v) => `<tr><td${sortKey(v.as_of)}>${e(dateLabel(v.as_of))}</td><td${sortKey(v.amount)}>${e(valuationAmount(v))}</td><td>${e(sourceLabels[v.source])}</td><td>${e(v.note)}</td>
       ${editable ? `<td><form method="post" action="${base}/${e(v.id)}/delete" data-confirm="Delete this value?">
         <button class="text-button danger">Delete</button></form></td>` : ''}</tr>`).join('')}</tbody></table></div>` : ''}
     ${editable ? `<form method="post" action="${base}" class="inline-actions">
@@ -592,8 +610,8 @@ function accuracySection(base: string, checks: AccuracyCheck[], service: Service
     ${warning === null ? '' : `<p class="notice error" role="status">Running ${e(signedSeconds(warning))} over the last 3 checks. It may need service.</p>`}
     <dl class="specs"><div><dt>Latest</dt><dd>${checks[0] ? `${e(signedSeconds(Number(checks[0].seconds_per_day)))}, ${e(dateLabel(checks[0].checked_on))}` : 'No checks yet'}</dd></div>
     ${baseline ? `<div><dt>After last service</dt><dd>${e(signedSeconds(Number(baseline.accuracy_spd)))}, ${e(dateLabel(baseline.serviced_on))}</dd></div>` : ''}</dl>
-    ${checks.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Rate</th><th>Note</th>${editable ? '<th></th>' : ''}</tr></thead>
-      <tbody>${checks.map((c) => `<tr><td>${e(dateLabel(c.checked_on))}</td><td>${e(signedSeconds(Number(c.seconds_per_day)))}</td><td>${e(c.note)}</td>
+    ${checks.length ? `<div class="table-wrap"><table><thead><tr>${sortHead('Date')}${sortHead('Rate')}${sortHead('Note')}${editable ? '<th></th>' : ''}</tr></thead>
+      <tbody>${checks.map((c) => `<tr><td${sortKey(c.checked_on)}>${e(dateLabel(c.checked_on))}</td><td${sortKey(c.seconds_per_day)}>${e(signedSeconds(Number(c.seconds_per_day)))}</td><td>${e(c.note)}</td>
       ${editable ? `<td><form method="post" action="${base}/${e(c.id)}/delete" data-confirm="Delete this check?">
         <button class="text-button danger">Delete</button></form></td>` : ''}</tr>`).join('')}</tbody></table></div>` : ''}
     ${editable ? `<form method="post" action="${base}" class="inline-actions">
@@ -627,9 +645,12 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
       ${editable ? photoActions(category.id, item, photo) : ''}</figure>`).join('') : '<div class="watch-frame"><span class="photo-placeholder">No photo</span></div>'}</div>
       ${editable && photos.length ? `<form id="bulk-remove" class="bulk-remove" method="post" action="/c/${category.id}/${item.id}/photos/remove" data-confirm="Remove the selected photos?">
         <button class="button secondary">Remove selected</button></form>` : ''}</section>
-      ${editable ? photoUpload(`/c/${category.id}/${item.id}/upload`, true) : ''}
+      ${editable ? photoUpload(`/c/${category.id}/${item.id}/upload`, true) + photoFromUrl(`/c/${category.id}/${item.id}`, item.id) : ''}
     </div><div><p class="manufacturer">${e(category.name)}</p><h1>${e(item.title)}</h1>${statusBadge(item) ? `<p>${statusBadge(item)}</p>` : ''}
-      <p class="inline-actions">${editable ? `<a class="button secondary" href="/c/${category.id}/${item.id}/edit">Edit item</a>` : ''}
+      <p class="inline-actions">${editable ? `<a class="button secondary" href="/c/${category.id}/${item.id}/edit">Edit item</a>
+        <a class="button secondary" href="/c/${category.id}/${item.id}/merge">Merge with another item</a>
+        <form class="inline-form" method="post" action="/c/${category.id}/${item.id}/web-update">
+          <button class="button secondary">Update from the web</button></form>` : ''}
         <a class="button secondary" href="/c/${category.id}/${item.id}/report">Insurance report</a></p>
       ${specs.length ? `<h2>Details</h2><dl class="specs">${specs.map(([k, val]) => `<div><dt>${e(k)}</dt><dd>${e(val)}</dd></div>`).join('')}</dl>` : ''}
       ${tagsSection(`/c/${category.id}/${item.id}/tags`, tags, allTags, editable)}
@@ -890,4 +911,56 @@ export function reportPage(report: Report, member: Member, settingsOpen = false)
       ${report.values && valueNotes(report.values) ? `<p class="muted">${e(valueNotes(report.values))}.</p>` : ''}</section>
     ${report.items.length ? report.items.map(reportItem).join('') : '<p class="muted">No items to report.</p>'}
   </div>`, member, settingsOpen);
+}
+
+// ---- Merge items ----
+
+export function mergePickPage(category: Category, item: Item, candidates: Item[], q: string) {
+  const base = `/c/${category.id}/${item.id}/merge`;
+  return `<section class="section"><p class="manufacturer">${e(category.name)}</p><h1>Merge ${e(item.title)}</h1>
+  <p>Choose the item that duplicates this one. You compare them before anything changes.</p>
+  <form method="get" action="${base}" class="inline-actions"><label>Find by title <input type="search" name="q" value="${e(q)}" maxlength="100"></label>
+    <button class="button secondary">Search</button></form>
+  ${candidates.length ? `<ul>${candidates.map((c) => `<li><a href="${base}?with=${c.id}">${e(c.title)}</a> ${statusBadge(c)}</li>`).join('')}</ul>`
+    : '<p class="muted">No other items match.</p>'}
+  <p><a href="/c/${category.id}/${item.id}">Back to the item</a></p></section>`;
+}
+
+type MergeSide = [Item, ItemValue[], MergeCounts];
+
+export function mergeComparePage(category: Category, fields: CategoryField[], [a, aValues, aCounts]: MergeSide, [b, bValues, bCounts]: MergeSide) {
+  const aBy = new Map(aValues.map((v) => [v.field_id, v]));
+  const bBy = new Map(bValues.map((v) => [v.field_id, v]));
+  const rows: [string, string, string, string][] = [
+    ['title', 'Title', a.title, b.title],
+    ['status', 'Status', statusLabels[a.status ?? 'owned'], statusLabels[b.status ?? 'owned']],
+    ...fields.map((f): [string, string, string, string] =>
+      [f.id, f.label, String(displayFieldValue(f, aBy.get(f.id))), String(displayFieldValue(f, bBy.get(f.id)))]),
+  ];
+  const shown = (text: string) => text === '' ? '<span class="muted">Empty</span>' : e(text);
+  const choice = ([key, label, x, y]: [string, string, string, string]) => `<fieldset><legend>${e(label)}</legend>
+    <label class="check"><input type="radio" name="pick:${key}" value="${a.id}"${x !== '' || y === '' ? ' checked' : ''}> ${shown(x)}</label>
+    <label class="check"><input type="radio" name="pick:${key}" value="${b.id}"${x === '' && y !== '' ? ' checked' : ''}> ${shown(y)}</label></fieldset>`;
+  const differing = rows.filter(([, , x, y]) => x !== y);
+  const moves = (c: MergeCounts) => `${c.photos} photo(s), ${c.entries} journal entr${c.entries === 1 ? 'y' : 'ies'}, ${c.attachments} attachment(s)`;
+  return `<section class="section"><p class="manufacturer">${e(category.name)}</p><h1>Merge items</h1>
+  <p>The item you keep gets the other item's photos, journal, attachments, tags, values, service, accuracy checks and wear. The other item is then deleted. This can't be undone.</p>
+  <form method="post" action="/c/${category.id}/${a.id}/merge" class="stack" data-confirm="Merge these items? The other item will be deleted.">
+    <input type="hidden" name="with" value="${b.id}">
+    <fieldset><legend>Item to keep</legend>
+      <label class="check"><input type="radio" name="keep" value="${a.id}" checked> ${e(a.title)} <span class="muted">(${moves(aCounts)})</span></label>
+      <label class="check"><input type="radio" name="keep" value="${b.id}"> ${e(b.title)} <span class="muted">(${moves(bCounts)})</span></label></fieldset>
+    ${differing.length ? `<h2>Details that differ</h2>${differing.map(choice).join('')}` : '<p class="muted">Their details match.</p>'}
+    <p class="inline-actions"><button class="button">Merge items</button><a class="button secondary" href="/c/${category.id}/${a.id}">Cancel</a></p>
+  </form></section>`;
+}
+
+// More than a few web images: the owner picks which to download. Thumbnails load from the source sites.
+export function webUpdatePicker(category: Category, item: Item, urls: string[], summary: string) {
+  const base = `/c/${category.id}/${item.id}`;
+  return `<section class="section"><p><a href="${base}">Back to item</a></p><h1>Photos for ${e(item.title)}</h1>${notice(summary)}
+  <p>Found ${urls.length} photos. Choose up to 6 to add. Previews load from the sites they came from.</p>
+  <form method="post" action="${base}/web-update/photos"><div class="detail-photos">${urls.map((u) => `<figure>
+    <label><input type="checkbox" name="url" value="${e(u)}"> <img src="${e(u)}" alt="" loading="lazy" referrerpolicy="no-referrer"></label></figure>`).join('')}</div>
+    <button class="button">Add selected photos</button></form></section>`;
 }

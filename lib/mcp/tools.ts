@@ -6,6 +6,7 @@ import { deleteInboxPhotos, listInbox, moveInboxPhotos, previewOf, saveToInbox }
 import type { MoveTarget } from '../inbox.ts';
 import { canEdit, canView, displayFieldValue, InputError, itemFromForm } from '../model.ts';
 import type { CategoryField, ItemValue, Member } from '../model.ts';
+import { picksFromLabels } from '../merge.ts';
 import { checkImageUrl, fetchImage, FetchRefused, filenameFromUrl } from '../photo-fetch.ts';
 import { addWishlistItem, loadProfile } from '../suggest.ts';
 import type { McpAuth } from './auth.ts';
@@ -90,6 +91,12 @@ export const schemas = {
     ]),
   }),
   deletePhotos: z.object({ photo_ids: z.array(uuid).min(1).max(50) }),
+  merge: z.object({
+    keep_item_id: uuid,
+    drop_item_id: uuid,
+    take_from_drop: z.array(z.string().min(1).max(100)).max(100).default([])
+      .describe('Details whose value should come from the dropped item, by label as get_item shows them, plus "title" or "status". Others keep the kept item\'s value; empty ones are filled from the dropped item.'),
+  }),
 };
 
 export const appendFits = (current: string, addition: string) => current.length + 2 + addition.length <= MAX_ENTRY;
@@ -441,13 +448,27 @@ export const tools = {
   async delete_inbox_photos(ctx: Ctx, { photo_ids }: z.infer<typeof schemas.deletePhotos>) {
     return { deleted: await deleteInboxPhotos(ctx.db, photo_ids) };
   },
+
+  async merge_items(ctx: Ctx, { keep_item_id, drop_item_id, take_from_drop }: z.infer<typeof schemas.merge>) {
+    const item = await itemRow(ctx.db, keep_item_id);
+    if (!canEdit(ctx.member, item.category_id)) throw new ToolError(`You don't have edit access for this category.`);
+    const fields = (check(await ctx.db.from('category_fields').select('*').eq('category_id', item.category_id), 'read item details') ?? []) as CategoryField[];
+    let picks;
+    try {
+      picks = picksFromLabels(take_from_drop, fields);
+    } catch (error) {
+      throw new ToolError((error as Error).message);
+    }
+    check(await ctx.db.rpc('merge_items', { p_keep: keep_item_id, p_drop: drop_item_id, p_picks: picks }), 'merge these items');
+    return { item_id: keep_item_id, merged: drop_item_id, link: itemLink(ctx.origin, item.category_id, keep_item_id) };
+  },
 };
 
 const read = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const destructive = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
 const write = (idempotent: boolean) => ({ readOnlyHint: false, destructiveHint: false, idempotentHint: idempotent, openWorldHint: false });
 
-const definitions: { name: keyof typeof tools; title: string; description: string; input: z.ZodObject; annotations: object }[] = [
+export const definitions: { name: keyof typeof tools; title: string; description: string; input: z.ZodObject; annotations: object }[] = [
   { name: 'list_categories', title: 'List categories', input: schemas.none, annotations: read,
     description: 'Categories you can see, with your role in each (owner, editor, viewer).' },
   { name: 'list_tags', title: 'List tags', input: schemas.tagsList, annotations: read,
@@ -466,9 +487,9 @@ const definitions: { name: keyof typeof tools; title: string; description: strin
     description: 'The full markdown of one entry, its sources (with other items filed from the same recording) and its links and files.' },
   { name: 'create_journal_entry', title: 'Create a journal entry', input: schemas.create, annotations: write(true),
     description: 'Add a markdown entry to one item\'s journal (at most 12,000 characters). Write a summary in the owner\'s voice, '
-      + 'not a raw transcript, and put the recording\'s date in the first line. When a recording covers several watches, '
-      + 'file one entry per watch holding only what was said about that watch, with the same source on each; end each with '
-      + '"Also discussed:" and full https links to the other watches. Show the drafts and get a go-ahead first unless told to '
+      + 'not a raw transcript, and put the recording\'s date in the first line. When a recording covers several items, '
+      + 'file one entry per item holding only what was said about that item, with the same source on each; end each with '
+      + '"Also discussed:" and full https links to the other items. Show the drafts and get a go-ahead first unless told to '
       + 'just write. Pass source for Plaud recordings: repeating the call returns the existing entry with created false.' },
   { name: 'append_to_journal_entry', title: 'Append to a journal entry', input: schemas.append, annotations: write(true),
     description: 'Add text to the end of an existing entry, after a blank line. Refuses to grow an entry past 12,000 characters. '
@@ -498,6 +519,10 @@ const definitions: { name: keyof typeof tools; title: string; description: strin
       + 'post image. Say which photos go where and get a go-ahead first.' },
   { name: 'delete_inbox_photos', title: 'Delete inbox photos', input: schemas.deletePhotos, annotations: destructive,
     description: 'Permanently delete photos from the inbox. Only when the owner asks.' },
+  { name: 'merge_items', title: 'Merge two items', input: schemas.merge, annotations: { ...destructive, idempotentHint: false },
+    description: 'Merge a duplicate into another item in the same category: photos, journal, attachments, tags, values, service, '
+      + 'accuracy checks and wear move to the kept item, then the duplicate is deleted. Cannot be undone; show both items '
+      + 'with get_item and get a go-ahead first.' },
 ];
 
 function origin() {
@@ -535,9 +560,10 @@ export function registerZeitSafeTools(server: McpServer) {
 
 export const toolNames = definitions.map((d) => d.name);
 
-export const instructions = 'Zeit Safe is a private watch and jewelry collection. Items live in categories; each item has a markdown journal. '
+export const instructions = 'Zeit Safe is a private collection of valuables. Items live in categories; each item has a markdown journal. '
   + 'To file a recording: find the item with find_items (or search_collection for nicknames), confirm the match when there is more '
-  + 'than one, draft the entry, then create_journal_entry with the recording as source. One entry per watch.'
+  + 'than one, draft the entry, then create_journal_entry with the recording as source. One entry per item.'
   + ' To suggest similar items, use collection_profile, then add_wishlist_item for the ones the owner picks.'
-  + ' To record a watch the owner has, use add_owned_item. Photos attached in chat can\'t reach Zeit Safe: send the photos_link, '
-  + 'then use list_inbox_photos and move_inbox_photos; use import_photos_from_urls only for photos already online.';
+  + ' To record an item the owner has, use add_owned_item. Photos attached in chat can\'t reach Zeit Safe: send the photos_link, '
+  + 'then use list_inbox_photos and move_inbox_photos; use import_photos_from_urls only for photos already online.'
+  + ' To merge duplicates, show both with get_item, get a go-ahead, then use merge_items.';

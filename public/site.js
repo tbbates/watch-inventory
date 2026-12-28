@@ -16,6 +16,32 @@ document.addEventListener('click', (event) => {
   if (event.target instanceof Element && event.target.closest('[data-print]')) window.print();
 });
 
+// Sortable tables: click a header to sort its column, again to reverse. Empty cells stay last.
+document.addEventListener('click', (event) => {
+  const button = event.target instanceof Element && event.target.closest('th button[data-sort]');
+  if (!button) return;
+  const th = button.closest('th');
+  const body = th.closest('table').tBodies[0];
+  const dir = th.getAttribute('aria-sort') === 'ascending' ? -1 : 1;
+  for (const cell of th.parentElement.children) cell.removeAttribute('aria-sort');
+  th.setAttribute('aria-sort', dir === 1 ? 'ascending' : 'descending');
+  const key = (row) => {
+    const cell = row.cells[th.cellIndex];
+    return cell ? (cell.dataset.sort ?? cell.textContent.trim()) : '';
+  };
+  const compare = (a, b) => {
+    const x = Number(a);
+    const y = Number(b);
+    return Number.isNaN(x) || Number.isNaN(y) ? a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }) : x - y;
+  };
+  const rows = Array.from(body.rows).sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    return (ka === '') - (kb === '') || dir * compare(ka, kb);
+  });
+  body.append(...rows);
+});
+
 document.addEventListener('click', (event) => {
   if (!(event.target instanceof Element) || !event.target.closest('.sidebar-toggle')) return;
   const collapsed = document.documentElement.classList.toggle('sidebar-collapsed');
