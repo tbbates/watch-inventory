@@ -1,3 +1,6 @@
+@font-face { font-family: 'Cormorant Garamond'; font-style: normal; font-weight: 500 600; font-display: swap; src: url("/fonts/cormorant-garamond-latin.woff2") format('woff2'); }
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 400 700; font-display: swap; src: url("/fonts/inter-latin.woff2") format('woff2'); }
+
 :root {
   color-scheme: light;
   /* Vault — daytime jeweler (light) */
@@ -219,6 +222,15 @@ th { color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .
 .current-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; }
 .value-table td, .value-table th { font-variant-numeric: tabular-nums; }
 .overdue { color: var(--danger); }
+.site-footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--line); font-size: .875rem; }
+.site-footer a { color: var(--muted); }
+.home { max-width: 48rem; }
+.home h1 { font-size: clamp(2.5rem, 6vw, 3.75rem); margin-bottom: .25rem; }
+.home-tagline { font: 500 1.5rem var(--display); color: var(--accent-strong); }
+.home-features { list-style: none; padding: 0; margin: 2.5rem 0 0; display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); }
+.home-features h2 { font-size: 1.35rem; margin: 0 0 .35rem; }
+.home-features p { margin: 0; color: var(--muted); }
+.privacy { max-width: 44rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .inline-form { display: inline; margin: 0; }
 .rotation li { gap: 1rem; }
@@ -237,7 +249,7 @@ th { color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .
 .report-photos img, .report-receipt img { width: 100%; height: auto; border: 1px solid var(--line); border-radius: .25rem; }
 .report-receipt { max-width: 28rem; margin: 1rem 0; }
 @media print {
-  .site-header, .sidebar, .skip-link, .no-print { display: none !important; }
+  .site-header, .sidebar, .skip-link, .site-footer, .no-print { display: none !important; }
   body, .shell, main.container { display: block; margin: 0; padding: 0; max-width: none; background: #fff; color: #000; }
   .report-item { break-before: page; border-top: 0; }
   .report-photos img, .report-receipt, .specs div { break-inside: avoid; }
