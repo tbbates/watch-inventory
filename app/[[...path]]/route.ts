@@ -1,4 +1,4 @@
-import { aiGet, aiPost } from '../../lib/ai-settings.ts';
+import { assistantGet, assistantPost } from '../../lib/assistant-settings.ts';
 import { attachmentGet, attachmentPost } from '../../lib/attachments.ts';
 import { exportCollection, restoreGet, restorePost } from '../../lib/backup.ts';
 import { authGet, authPost } from '../../lib/auth.ts';
@@ -7,7 +7,6 @@ import { categoriesGet, categoriesPost } from '../../lib/categories.ts';
 import { categoryExport, categoryList, chooser, itemGet, itemPost } from '../../lib/collection.ts';
 import { assertOrigin, currentMember, database, html, HttpError, noCache, redirect, requireMember } from '../../lib/http.ts';
 import { mergeGet, mergePost } from '../../lib/merge.ts';
-import { webUpdatePhotosPost, webUpdatePost } from '../../lib/web-update.ts';
 import { iconGet, photoAction, photoGet, photosRemove, thumbnailsGet, upload } from '../../lib/media.ts';
 import { InputError, safeNext, uuid } from '../../lib/model.ts';
 import { sharingGet, sharingPost } from '../../lib/sharing.ts';
@@ -17,7 +16,6 @@ import { searchGet } from '../../lib/search.ts';
 import { itemTagPost, tagsGet, tagsPost } from '../../lib/tags.ts';
 import { itemValuationPost } from '../../lib/valuations.ts';
 import { itemServicePost } from '../../lib/service.ts';
-import { suggestionsPost } from '../../lib/suggest.ts';
 import { photosGet, photosPost } from '../../lib/inbox.ts';
 import { remindersGet } from '../../lib/reminders.ts';
 import { itemAccuracyPost, itemWearPost, rotationGet } from '../../lib/wear.ts';
@@ -76,7 +74,7 @@ export async function GET(request: Request) {
       if (p2 === 'new' || (uuid(p2) && (!p3 || p3 === 'edit'))) return await itemGet(db, member, p1, p2, p3, url);
     }
     if (section === 'sharing' && !p1) return await sharingGet(db, member, request, url);
-    if (section === 'ai' && !p1) return await aiGet(db, member, url);
+    if (section === 'assistant' && !p1) return await assistantGet(db, member, url);
     if (section === 'photos' && !p1) return await photosGet(db, member, url);
     if (section === 'tags' && !p2) return await tagsGet(db, member, p1, url);
     if (section === 'search' && !p1) return await searchGet(db, member, url);
@@ -113,7 +111,7 @@ export async function POST(request: Request) {
     const member = await requireMember(db);
     if (section === 'oauth' && p1 === 'consent' && !p2) return await consentPost(db, member, form);
     if (section === 'sharing') return await sharingPost(db, member, parts, form);
-    if (section === 'ai' && p1 && !p2) return await aiPost(db, member, p1, form);
+    if (section === 'assistant' && !p1) return await assistantPost(db, member, form);
     if (section === 'photos' && p1 && !p2) return await photosPost(db, member, p1, form);
     if (section === 'tags' && p1 && p2 && !p3) return await tagsPost(db, member, p1, p2, form);
     if (section === 'categories') {
@@ -121,7 +119,6 @@ export async function POST(request: Request) {
       return await categoriesPost(db, member, parts, form);
     }
     if (section === 'c' && uuid(p1)) {
-      if (p2 === 'suggestions' && !p4) return await suggestionsPost(db, member, p1, p3 ?? '', form, request);
       if (p2 === 'attachments') return await attachmentPost(db, member, p1, null, p3 ?? '', p4 ?? '', form, url);
       if (uuid(p2) && p3 === 'attachments') return await attachmentPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form, url);
       if (uuid(p2) && p3 === 'wear' && !p5) return await itemWearPost(db, member, p1, p2, p4 ?? '', form);
@@ -133,8 +130,6 @@ export async function POST(request: Request) {
       if (uuid(p2) && p3 === 'photos' && p4 === 'remove') return await photosRemove(db, member, p1, p2, form);
       if (uuid(p2) && p3 === 'photos' && uuid(p4)) return await photoAction(db, member, p1, p2, p4, p5);
       if (uuid(p2) && p3 === 'merge' && !p4) return await mergePost(db, member, p1, p2, form);
-      if (uuid(p2) && p3 === 'web-update' && !p4) return await webUpdatePost(db, member, p1, p2);
-      if (uuid(p2) && p3 === 'web-update' && p4 === 'photos' && !p5) return await webUpdatePhotosPost(db, member, p1, p2, form);
       if (uuid(p2) && p3 === 'journal' && uuid(p4)) return await itemPost(db, member, p1, p2, p3, form, request, p4);
       if (p2 === 'new' || uuid(p2)) return await itemPost(db, member, p1, p2, p3, form, request);
     }

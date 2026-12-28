@@ -51,7 +51,8 @@ test('suggestion schemas: uuid category, title and note limits', async () => {
 });
 
 test('suggest_similar prompt names the category and both tools', async () => {
-  const { suggestPromptText, toolNames } = await import('../lib/mcp/tools.ts');
+  const { toolNames } = await import('../lib/mcp/tools.ts');
+  const { suggestPromptText } = await import('../lib/assistants.ts');
   const text = suggestPromptText('Paintings');
   assert.ok(text.includes('"Paintings"'));
   assert.ok(text.includes('collection_profile') && text.includes('add_wishlist_item'));
@@ -204,4 +205,70 @@ test('merge_items maps labels to picks and calls merge_items', async () => {
   const viewer = { user_id: 'v', email: 'v', role: 'member', access: { A: 'viewer' } } as any;
   await assert.rejects(tools.merge_items({ db: db as any, member: viewer, origin: 'https://z.test' },
     { keep_item_id: K, drop_item_id: D, take_from_drop: [] }), /edit access/);
+});
+
+test('fillFromEntries fills blank, skips set, rejects bad entries', async () => {
+  const { fillFromEntries } = await import('../lib/mcp/tools.ts');
+  const out = fillFromEntries(fieldRows as never, [{ field_id: 'f1', value_text: 'old' }], [
+    { field: 'reference', value: 'new' },
+    { field: 'Purchase price', value: '3900', currency: 'usd' },
+    { field: 'Box', value: 'false' },
+    { field: 'Caliber', value: '1' },
+    { field: 'box', value: 'true' },
+    { field: 'Dial', value: 'Green' },
+  ]);
+  assert.deepEqual(out.filled, ['Purchase price', 'Box']);
+  assert.deepEqual(out.skipped, ['Reference']);
+  assert.deepEqual(out.rows, [
+    { field_id: 'f2', value_number: '3900', value_currency: 'USD' },
+    { field_id: 'f3', value_bool: false },
+  ]);
+  assert.deepEqual(out.rejected.map((r) => r.field), ['Caliber', 'box', 'Dial']);
+  assert.match(out.rejected[0].reason, /No field named "Caliber"/);
+  assert.match(out.rejected[1].reason, /given twice/);
+  assert.match(out.rejected[2].reason, /valid Dial/);
+});
+
+test('fillFromEntries rejects bad money, booleans and empty text', async () => {
+  const { fillFromEntries } = await import('../lib/mcp/tools.ts');
+  const out = fillFromEntries(fieldRows as never, [], [
+    { field: 'Purchase price', value: '3900' }, { field: 'Box', value: 'yes' }, { field: 'Reference', value: ' ' },
+  ]);
+  assert.deepEqual(out.rows, []);
+  assert.match(out.rejected[0].reason, /three-letter currency/);
+  assert.match(out.rejected[1].reason, /true or false/);
+  assert.match(out.rejected[2].reason, /No value given/);
+});
+
+test('fill_item_fields: read-only member refused before reading values', async () => {
+  const { tools } = await import('../lib/mcp/tools.ts');
+  const calls: string[] = [];
+  const db = fakeDb({ items: { data: { id: ID, title: 'BB58', category_id: ID, categories: { name: 'Watches' } } } }, calls);
+  const viewer = { user_id: 'v', email: 'v@x.test', role: 'member', access: { [ID]: 'viewer' } };
+  await assert.rejects(tools.fill_item_fields({ db, member: viewer, origin: 'https://zs.test' } as never,
+    { item_id: ID, fields: [{ field: 'Reference', value: '1' }] }), /read-only/);
+  assert.deepEqual(calls, ['items']);
+});
+
+test('fill_item_fields inserts only blank values and reports each field', async () => {
+  const { tools } = await import('../lib/mcp/tools.ts');
+  const calls: string[] = [];
+  const db = fakeDb({
+    items: { data: { id: ID, title: 'BB58', category_id: ID, categories: { name: 'Watches' } } },
+    category_fields: { data: fieldRows },
+    item_values: { data: [{ field_id: 'f1', value_text: 'old' }] },
+  }, calls);
+  const out = await tools.fill_item_fields({ db, member: owner, origin: 'https://zs.test' } as never,
+    { item_id: ID, fields: [{ field: 'Reference', value: 'x' }, { field: 'Dial', value: 'Blue' }] }) as Record<string, unknown>;
+  assert.deepEqual(out.filled, ['Dial']);
+  assert.deepEqual(out.skipped, ['Reference']);
+  assert.equal(out.link, `https://zs.test/c/${ID}/${ID}#journal`);
+  assert.equal(calls.filter((c) => c === 'item_values').length, 2);
+});
+
+test('fill schema limits entries', async () => {
+  const { schemas, toolNames } = await import('../lib/mcp/tools.ts');
+  assert.equal(schemas.fill.safeParse({ item_id: ID, fields: [] }).success, false);
+  assert.equal(schemas.fill.safeParse({ item_id: ID, fields: Array(51).fill({ field: 'a', value: 'b' }) }).success, false);
+  assert.ok(toolNames.includes('fill_item_fields'));
 });

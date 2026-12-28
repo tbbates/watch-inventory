@@ -6,9 +6,10 @@ import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemV
 import { categoryTags, tagsForItems, visibleTags } from './tags.ts';
 import { collectionTotals, itemValuations } from './valuations.ts';
 import { serviceRecords } from './service.ts';
-import { suggestionsPanelFor } from './suggest.ts';
+import { assistantFor } from './assistant-settings.ts';
+import { itemUpdatePrompt, suggestPromptText } from './assistants.ts';
 import { accuracyAlerts, itemAccuracy, itemWear } from './wear.ts';
-import { categoryGrid, itemDetail, itemForm, itemJournal, itemList, page } from './views.ts';
+import { askButtons, categoryGrid, itemDetail, itemForm, itemJournal, itemList, page, suggestSection } from './views.ts';
 import { xlsx } from './xlsx.ts';
 import type { Cell } from './xlsx.ts';
 
@@ -151,7 +152,7 @@ export async function categoryList(db: Database, member: Member, categoryId: str
     ids.length ? db.from('wear_log').select('item_id').in('item_id', ids).eq('worn_on', todayIn()) : null,
   ]);
   const wornToday = new Set(((worn ? ensure(worn) : null) ?? [] as { item_id: string }[]).map((w) => w.item_id));
-  const panel = await suggestionsPanelFor(db, member, categoryId);
+  const panel = canEdit(member, categoryId) ? suggestSection(askButtons(await assistantFor(db, member.user_id), suggestPromptText(category.name))) : '';
   return html(page(category.name, itemList(member, category, fields, items, values, photos, params, result.count ?? 0, pageNumber, PAGE_SIZE,
     (ensure(attachments) ?? []) as Attachment[], tags, filterTags, totals.byCategory.get(categoryId), wornToday) + panel, member));
 }
@@ -164,7 +165,8 @@ export async function itemGet(db: Database, member: Member, categoryId: string, 
     if (id === 'new') return html(page(`Add to ${category.name}`, itemForm(category, fields), member));
     const item = await getItem(db, id, categoryId);
     const values = (ensure(await getValues(db, id)) ?? []) as ItemValue[];
-    return html(page(`Edit ${item.title}`, itemForm(category, fields, { item, values }, '', url.searchParams.get('message')?.slice(0, 240)), member));
+    const ask = askButtons(await assistantFor(db, member.user_id), itemUpdatePrompt(category.name, item, fields, values));
+    return html(page(`Edit ${item.title}`, itemForm(category, fields, { item, values }, '', url.searchParams.get('message')?.slice(0, 240), ask), member));
   }
   requireViewer(member, categoryId);
   const item = await getItem(db, id, categoryId);

@@ -380,3 +380,13 @@ async function uploadShared(form) {
 }
 const sharedForm = document.querySelector('form[data-upload="/photos/upload"]');
 if (sharedForm && 'caches' in window && new URLSearchParams(location.search).has('shared')) void uploadShared(sharedForm);
+document.addEventListener('click', async (event) => {
+  const button = event.target instanceof Element && event.target.closest('button[data-copy]');
+  if (!button) return;
+  try {
+    await navigator.clipboard.writeText(button.dataset.copy);
+    button.textContent = 'Copied';
+  } catch {
+    button.textContent = 'Copy failed';
+  }
+});
