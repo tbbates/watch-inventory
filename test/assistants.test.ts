@@ -82,13 +82,15 @@ test('askButtons links to the assistant and always offers Copy prompt', async ()
   assert.match(other, /Copy prompt/);
 });
 
-test('itemForm shows the ask section only when editing with buttons', async () => {
-  const { itemForm } = await import('../lib/views.ts');
+test('item page shows the ask section when given buttons; edit form never does', async () => {
+  const { itemDetail, itemForm } = await import('../lib/views.ts');
   const category = { id: 'c', name: 'Watches' } as never;
-  const item = { item: { id: 'i', title: 'BB58' } as never, values: [] };
-  assert.ok(!itemForm(category, [], item).includes('Update from the web'));
-  assert.match(itemForm(category, [], item, '', '', '<p>ASK</p>'), /Update from the web[\s\S]*<p>ASK<\/p>/);
-  assert.ok(!itemForm(category, [], item, '', '', '<p>ASK</p>').includes('/web-update'));
+  const item = { id: 'i', category_id: 'c', title: 'BB58', created_at: '' } as never;
+  const editor = { user_id: 'm', email: 'm', role: 'member', access: { c: 'editor' } } as never;
+  const detail = (ask?: string) => itemDetail(category, [], item, [], [], [], [], editor, '', [], [], [], [], [], [], ask);
+  assert.ok(!detail().includes('Update from the web'));
+  assert.match(detail('<p>ASK</p>'), /Update from the web[\s\S]*<p>ASK<\/p>/);
+  assert.ok(!itemForm(category, [], { item, values: [] }).includes('Update from the web'));
 });
 
 test('suggestSection wraps the buttons', async () => {
