@@ -1,3 +1,4 @@
+import { aiGet, aiPost } from '../../lib/ai-settings.ts';
 import { attachmentGet, attachmentPost } from '../../lib/attachments.ts';
 import { exportCollection, restoreGet, restorePost } from '../../lib/backup.ts';
 import { authGet, authPost } from '../../lib/auth.ts';
@@ -14,6 +15,7 @@ import { searchGet } from '../../lib/search.ts';
 import { itemTagPost, tagsGet, tagsPost } from '../../lib/tags.ts';
 import { itemValuationPost } from '../../lib/valuations.ts';
 import { itemServicePost } from '../../lib/service.ts';
+import { suggestionsPost } from '../../lib/suggest.ts';
 import { remindersGet } from '../../lib/reminders.ts';
 import { itemAccuracyPost, itemWearPost, rotationGet } from '../../lib/wear.ts';
 import { homePage, issuePage, privacyPage } from '../../lib/views.ts';
@@ -70,6 +72,7 @@ export async function GET(request: Request) {
       if (p2 === 'new' || (uuid(p2) && (!p3 || p3 === 'edit'))) return await itemGet(db, member, p1, p2, p3, url);
     }
     if (section === 'sharing' && !p1) return await sharingGet(db, member, request, url);
+    if (section === 'ai' && !p1) return await aiGet(db, member, url);
     if (section === 'tags' && !p2) return await tagsGet(db, member, p1, url);
     if (section === 'search' && !p1) return await searchGet(db, member, url);
     if (section === 'rotation' && !p1) return await rotationGet(db, member, url);
@@ -101,12 +104,14 @@ export async function POST(request: Request) {
     const member = await requireMember(db);
     if (section === 'oauth' && p1 === 'consent' && !p2) return await consentPost(db, member, form);
     if (section === 'sharing') return await sharingPost(db, member, parts, form);
+    if (section === 'ai' && p1 && !p2) return await aiPost(db, member, p1, form);
     if (section === 'tags' && p1 && p2 && !p3) return await tagsPost(db, member, p1, p2, form);
     if (section === 'categories') {
       if (uuid(p1) && p2 === 'upload') return await upload(db, member, 'category-icon', p1, form);
       return await categoriesPost(db, member, parts, form);
     }
     if (section === 'c' && uuid(p1)) {
+      if (p2 === 'suggestions' && !p4) return await suggestionsPost(db, member, p1, p3 ?? '', form, request);
       if (p2 === 'attachments') return await attachmentPost(db, member, p1, null, p3 ?? '', p4 ?? '', form, url);
       if (uuid(p2) && p3 === 'attachments') return await attachmentPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form, url);
       if (uuid(p2) && p3 === 'wear' && !p5) return await itemWearPost(db, member, p1, p2, p4 ?? '', form);

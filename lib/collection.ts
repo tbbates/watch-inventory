@@ -6,6 +6,7 @@ import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemV
 import { categoryTags, tagsForItems, visibleTags } from './tags.ts';
 import { collectionTotals, itemValuations } from './valuations.ts';
 import { serviceRecords } from './service.ts';
+import { suggestionsPanelFor } from './suggest.ts';
 import { accuracyAlerts, itemAccuracy, itemWear } from './wear.ts';
 import { categoryGrid, itemDetail, itemForm, itemJournal, itemList, page } from './views.ts';
 import { xlsx } from './xlsx.ts';
@@ -150,8 +151,9 @@ export async function categoryList(db: Database, member: Member, categoryId: str
     ids.length ? db.from('wear_log').select('item_id').in('item_id', ids).eq('worn_on', todayIn()) : null,
   ]);
   const wornToday = new Set(((worn ? ensure(worn) : null) ?? [] as { item_id: string }[]).map((w) => w.item_id));
+  const panel = await suggestionsPanelFor(db, member, categoryId);
   return html(page(category.name, itemList(member, category, fields, items, values, photos, params, result.count ?? 0, pageNumber, PAGE_SIZE,
-    (ensure(attachments) ?? []) as Attachment[], tags, filterTags, totals.byCategory.get(categoryId), wornToday), member));
+    (ensure(attachments) ?? []) as Attachment[], tags, filterTags, totals.byCategory.get(categoryId), wornToday) + panel, member));
 }
 
 export async function itemGet(db: Database, member: Member, categoryId: string, id: string, mode: string, url: URL) {

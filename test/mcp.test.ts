@@ -38,3 +38,22 @@ test('links point at the item journal and the entry', async () => {
   assert.equal(itemLink('https://zs.test', 'c', 'i'), 'https://zs.test/c/c/i#journal');
   assert.equal(entryLink('https://zs.test', 'c', 'i', 'e'), 'https://zs.test/c/c/i#entry-e');
 });
+
+test('suggestion schemas: uuid category, title and note limits', async () => {
+  const { schemas } = await import('../lib/mcp/tools.ts');
+  const category_id = '10000000-0000-0000-0000-0000000000a1';
+  assert.equal(schemas.profile.safeParse({ category_id }).success, true);
+  assert.equal(schemas.profile.safeParse({ category_id: 'nope' }).success, false);
+  assert.equal(schemas.wishlist.safeParse({ category_id, title: 'Gustave Loiseau' }).success, true);
+  assert.equal(schemas.wishlist.safeParse({ category_id, title: '  ' }).success, false);
+  assert.equal(schemas.wishlist.safeParse({ category_id, title: 'x'.repeat(161) }).success, false);
+  assert.equal(schemas.wishlist.safeParse({ category_id, title: 'x', note: 'y'.repeat(12001) }).success, false);
+});
+
+test('suggest_similar prompt names the category and both tools', async () => {
+  const { suggestPromptText, toolNames } = await import('../lib/mcp/tools.ts');
+  const text = suggestPromptText('Paintings');
+  assert.ok(text.includes('"Paintings"'));
+  assert.ok(text.includes('collection_profile') && text.includes('add_wishlist_item'));
+  assert.ok(toolNames.includes('collection_profile') && toolNames.includes('add_wishlist_item'));
+});

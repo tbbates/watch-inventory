@@ -2,8 +2,9 @@ import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { databaseForToken } from '../http.ts';
 import type { Database } from '../http.ts';
-import { displayFieldValue } from '../model.ts';
+import { canEdit, canView, displayFieldValue } from '../model.ts';
 import type { CategoryField, ItemValue, Member } from '../model.ts';
+import { addWishlistItem, loadProfile } from '../suggest.ts';
 import type { McpAuth } from './auth.ts';
 
 export const MAX_ENTRY = 12000;
@@ -53,6 +54,12 @@ export const schemas = {
     url: z.string().max(2000).regex(/^https?:\/\/\S+$/i, 'Use an http or https address.'),
     label: z.string().max(200).optional(),
   }),
+  profile: z.object({ category_id: uuid }),
+  wishlist: z.object({
+    category_id: uuid,
+    title: text(160).describe('Name of the maker, artist or model'),
+    note: text(MAX_ENTRY).optional().describe('Why it was suggested and a source link. Becomes the first journal entry.'),
+  }),
 };
 
 export const appendFits = (current: string, addition: string) => current.length + 2 + addition.length <= MAX_ENTRY;
@@ -63,6 +70,12 @@ export function plainSnippet(html: string) {
 
 export const itemLink = (origin: string, category: string, item: string) => `${origin}/c/${category}/${item}#journal`;
 export const entryLink = (origin: string, category: string, item: string, entry: string) => `${origin}/c/${category}/${item}#entry-${entry}`;
+
+export const suggestPromptText = (category: string) => `Look at my "${category}" category in Zeit Safe. `
+  + 'Find its id with list_categories, then call collection_profile. Suggest about 5 lesser-known makers, artists or models '
+  + 'similar in style, era or maker to what I hold, skipping anything I hold, have on my wishlist or dismissed. '
+  + 'Give a one-line reason and a source link for each. Then ask which ones to save, and add those with add_wishlist_item, '
+  + 'putting the reason and link in note.';
 
 class ToolError extends Error {}
 
@@ -264,6 +277,17 @@ const tools = {
       .select('id').single(), 'add a link to this entry') as { id: string };
     return { attachment_id: row.id, link: entryLink(ctx.origin, entry.items!.category_id, entry.item_id, entry_id) };
   },
+
+  async collection_profile(ctx: Ctx, { category_id }: z.infer<typeof schemas.profile>) {
+    if (!canView(ctx.member, category_id)) throw new ToolError('No category with that id is visible to you.');
+    return (await loadProfile(ctx.db, category_id)).profile;
+  },
+
+  async add_wishlist_item(ctx: Ctx, { category_id, title, note }: z.infer<typeof schemas.wishlist>) {
+    if (!canEdit(ctx.member, category_id)) throw new ToolError(`You don't have edit access for this category.`);
+    const id = await addWishlistItem(ctx.db, category_id, title.trim(), note);
+    return { item_id: id, status: 'wishlist', link: itemLink(ctx.origin, category_id, id) };
+  },
 };
 
 const read = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
@@ -299,6 +323,12 @@ const definitions: { name: keyof typeof tools; title: string; description: strin
     description: 'Add up to 10 tags to an item. Existing tags are reused, matching names without regard to case. Tags cannot be removed or renamed here.' },
   { name: 'add_journal_link', title: 'Add a link to an entry', input: schemas.link, annotations: write(false),
     description: 'Attach an http or https link, with an optional label, to a journal entry.' },
+  { name: 'collection_profile', title: 'Profile a category', input: schemas.profile, annotations: read,
+    description: 'One category in a single call: held items (owned, in service, loaned) with their text and choice field values '
+      + 'and tags, wishlist titles, and names the collector dismissed as suggestions. Use before suggesting similar items.' },
+  { name: 'add_wishlist_item', title: 'Add to the wishlist', input: schemas.wishlist, annotations: write(false),
+    description: 'Create a wishlist item in a category. Put why it was suggested and a source link in note; it becomes the '
+      + 'first journal entry. Show the suggestions and get a go-ahead before adding.' },
 ];
 
 function origin() {
@@ -325,10 +355,18 @@ export function registerZeitSafeTools(server: McpServer) {
         }
       });
   }
+  server.registerPrompt('suggest_similar', {
+    title: 'Suggest similar items',
+    description: 'Lesser-known makers, artists or models similar to what a category already holds.',
+    argsSchema: z.object({ category: z.string().max(100).describe('Category name, eg: Watches') }),
+  }, ({ category }: { category: string }) => ({
+    messages: [{ role: 'user' as const, content: { type: 'text' as const, text: suggestPromptText(category) } }],
+  }));
 }
 
 export const toolNames = definitions.map((d) => d.name);
 
 export const instructions = 'Zeit Safe is a private watch and jewelry collection. Items live in categories; each item has a markdown journal. '
   + 'To file a recording: find the item with find_items (or search_collection for nicknames), confirm the match when there is more '
-  + 'than one, draft the entry, then create_journal_entry with the recording as source. One entry per watch.';
+  + 'than one, draft the entry, then create_journal_entry with the recording as source. One entry per watch.'
+  + ' To suggest similar items, use collection_profile, then add_wishlist_item for the ones the owner picks.';

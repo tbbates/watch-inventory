@@ -32,6 +32,7 @@ In **Project → Settings → Environment Variables**, add these to the **Produc
 | `SUPABASE_URL` | The Supabase Project URL, such as `https://<ref>.supabase.co` |
 | `SUPABASE_PUBLISHABLE_KEY` | The publishable key from the same Supabase project |
 | `APP_ORIGIN` | The canonical HTTPS origin, such as `https://watch-inventory.vercel.app` |
+| `AI_KEYS_SECRET` | 32 random bytes, base64, for encrypting members' AI provider keys. Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. Changing it means members must save their keys again. |
 | `DISCORD_SERVER_ID` | Your Discord server ID when discussion is ready |
 | `DISCORD_DEFAULT_CHANNEL_ID` | Your default discussion channel ID when discussion is ready |
 | `DISCORD_INVITE_URL` | Optional public Discord invite URL |
