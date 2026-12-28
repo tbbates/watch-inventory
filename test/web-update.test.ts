@@ -61,10 +61,13 @@ const item = { id: 'i', category_id: 'A', title: 'T', created_at: '' } as any;
 const editor = { user_id: 'm', email: 'm', role: 'member', access: { A: 'editor' } } as any;
 const viewer = { user_id: 'v', email: 'v', role: 'member', access: { A: 'viewer' } } as any;
 
-test('item page offers Update from the web to editors only', async () => {
-  const { itemDetail } = await import('../lib/views.ts');
-  assert.match(itemDetail(cat, [], item, [], [], [], [], editor), /action="\/c\/A\/i\/web-update"/);
-  assert.doesNotMatch(itemDetail(cat, [], item, [], [], [], [], viewer), /web-update/);
+test('edit page offers Update from the web, details page does not', async () => {
+  const { itemDetail, itemForm } = await import('../lib/views.ts');
+  const edit = itemForm(cat, [], { item, values: [] }, '', 'Filled 2 details.');
+  assert.match(edit, /<\/form>\s*<form[^>]*action="\/c\/A\/i\/web-update"/);
+  assert.ok(edit.includes('Filled 2 details.'));
+  assert.doesNotMatch(itemForm(cat, []), /web-update/);
+  assert.doesNotMatch(itemDetail(cat, [], item, [], [], [], [], editor), /web-update/);
 });
 
 test('picker shows each image with a checkbox and no referrer', async () => {

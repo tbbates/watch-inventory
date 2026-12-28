@@ -99,8 +99,8 @@ export function splitImages(urls: string[]) {
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const back = (categoryId: string, itemId: string, message: string) =>
-  redirect(`/c/${categoryId}/${itemId}?${new URLSearchParams({ message })}`);
+const back = (categoryId: string, itemId: string, message: string, edit = false) =>
+  redirect(`/c/${categoryId}/${itemId}${edit ? '/edit' : ''}?${new URLSearchParams({ message })}`);
 
 function requireEdit(member: Member, categoryId: string) {
   if (!canEdit(member, categoryId)) throw new HttpError(403, 'You have read-only access to this category.');
@@ -124,17 +124,17 @@ async function addPhotos(db: Database, member: Member, itemId: string, urls: str
 export async function webUpdatePost(db: Database, member: Member, categoryId: string, itemId: string) {
   requireEdit(member, categoryId);
   const stored = aiKeysConfigured() ? await userCredential(db, member.user_id) : null;
-  if (!stored) return back(categoryId, itemId, 'Add your AI provider key in Settings first.');
+  if (!stored) return back(categoryId, itemId, 'Add your AI provider key in Settings first.', true);
   let apiKey: string;
   try {
     apiKey = decryptKey(stored.key_ciphertext, member.user_id);
   } catch {
-    return back(categoryId, itemId, 'Your saved AI key can no longer be read. Save it again in Settings.');
+    return back(categoryId, itemId, 'Your saved AI key can no longer be read. Save it again in Settings.', true);
   }
   const [category, fields, item] = await Promise.all([getCategory(db, categoryId), getFields(db, categoryId), getItem(db, itemId, categoryId)]);
   const values = (ensure(await db.from('item_values').select('*').eq('item_id', itemId)) ?? []) as ItemValue[];
   const claimed = ensure(await db.rpc('claim_item_web_update', { p_item_id: itemId })) as boolean;
-  if (!claimed) return back(categoryId, itemId, 'This item was updated from the web in the last few minutes. Try again shortly.');
+  if (!claimed) return back(categoryId, itemId, 'This item was updated from the web in the last few minutes. Try again shortly.', true);
   let found: ReturnType<typeof parseWebUpdate>;
   try {
     const { askWithSearch } = await import('./suggest-ai.ts');
@@ -144,7 +144,7 @@ export async function webUpdatePost(db: Database, member: Member, categoryId: st
     console.error('Web update failed', stored.provider, name, status, message);
     found = null;
   }
-  if (!found) return back(categoryId, itemId, `Couldn't update from the web. Try again.`);
+  if (!found) return back(categoryId, itemId, `Couldn't update from the web. Try again.`, true);
   const rows = valuesToFill(fields, values, found.values);
   if (rows.length) ensure(await db.from('item_values').insert(rows.map((r) => ({ ...r, item_id: itemId }))));
   const filled = rows.length ? `Filled ${plural(rows.length, 'detail')}.` : '';
@@ -152,7 +152,7 @@ export async function webUpdatePost(db: Database, member: Member, categoryId: st
   if (pick.length) return html(page('Choose photos', webUpdatePicker(category, item, pick, filled || 'No new details found.'), member));
   const added = await addPhotos(db, member, itemId, direct);
   const summary = [filled, added ? `Added ${plural(added, 'photo')}.` : ''].filter(Boolean).join(' ');
-  return back(categoryId, itemId, summary || 'Nothing new found.');
+  return back(categoryId, itemId, summary || 'Nothing new found.', true);
 }
 
 // POST /c/<category>/<item>/web-update/photos with the ticked url values.

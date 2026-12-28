@@ -399,18 +399,21 @@ export function inboxPage(photos: InboxPhoto[], items: { id: string; label: stri
   ${photoUpload('/photos/upload', true)}${photoFromUrl('/photos')}${move}`;
 }
 
-export function itemForm(category: Category, fields: CategoryField[], current?: { item: Item; values: ItemValue[] }, message = '') {
+export function itemForm(category: Category, fields: CategoryField[], current?: { item: Item; values: ItemValue[] }, message = '', note = '') {
   const item = current?.item;
   const byField = new Map((current?.values ?? []).map((v) => [v.field_id, v]));
   const action = item?.id ? `/c/${category.id}/${item.id}/edit` : `/c/${category.id}/new`;
   const back = item?.id ? `/c/${category.id}/${item.id}` : `/c/${category.id}`;
   return `<p><a href="${back}">${item?.id ? 'Back to item' : `Back to ${e(category.name)}`}</a></p>
-    <h1>${item?.id ? 'Edit item' : `Add to ${e(category.name)}`}</h1>${notice(message, !!message)}
+    <h1>${item?.id ? 'Edit item' : `Add to ${e(category.name)}`}</h1>${notice(message, !!message)}${note ? notice(note) : ''}
     <form method="post" action="${action}" class="edit-form">
       <label>Name<input name="title" value="${e(item?.title ?? '')}" maxlength="160" required></label>
       ${fields.map((f) => fieldInput(f, byField.get(f.id))).join('')}
       <div class="span-all"><button class="button">Save item</button></div>
-    </form>`;
+    </form>${item?.id ? `
+    <form class="section" method="post" action="/c/${category.id}/${item.id}/web-update">
+      <p>Fill blank details and add photos from the web using your AI provider. Details already set are kept.</p>
+      <button class="button secondary">Update from the web</button></form>` : ''}`;
 }
 
 export function photoUpload(endpoint: string, multiple: boolean) {
@@ -648,9 +651,7 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
       ${editable ? photoUpload(`/c/${category.id}/${item.id}/upload`, true) + photoFromUrl(`/c/${category.id}/${item.id}`, item.id) : ''}
     </div><div><p class="manufacturer">${e(category.name)}</p><h1>${e(item.title)}</h1>${statusBadge(item) ? `<p>${statusBadge(item)}</p>` : ''}
       <p class="inline-actions">${editable ? `<a class="button secondary" href="/c/${category.id}/${item.id}/edit">Edit item</a>
-        <a class="button secondary" href="/c/${category.id}/${item.id}/merge">Merge with another item</a>
-        <form class="inline-form" method="post" action="/c/${category.id}/${item.id}/web-update">
-          <button class="button secondary">Update from the web</button></form>` : ''}
+        <a class="button secondary" href="/c/${category.id}/${item.id}/merge">Merge with another item</a>` : ''}
         <a class="button secondary" href="/c/${category.id}/${item.id}/report">Insurance report</a></p>
       ${specs.length ? `<h2>Details</h2><dl class="specs">${specs.map(([k, val]) => `<div><dt>${e(k)}</dt><dd>${e(val)}</dd></div>`).join('')}</dl>` : ''}
       ${tagsSection(`/c/${category.id}/${item.id}/tags`, tags, allTags, editable)}
