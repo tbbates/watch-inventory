@@ -1,7 +1,7 @@
 import { categoryAttachments, itemAttachments, removeAttachmentFiles } from './attachments.ts';
 import { ensure, html, HttpError, noCache, redirect } from './http.ts';
 import type { Database } from './http.ts';
-import { attachmentDisposition, canEdit, canView, displayFieldValue, dueSoon, heldStatuses, InputError, photoPaths, showStatuses, statusFromForm, itemFromForm, tableColumns, uuid, value } from './model.ts';
+import { attachmentDisposition, canEdit, canView, displayFieldValue, dueSoon, heldStatuses, InputError, photoPaths, showStatuses, statusFromForm, itemFromForm, tableColumns, todayIn, uuid, value } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member } from './model.ts';
 import { categoryTags, tagsForItems, visibleTags } from './tags.ts';
 import { collectionTotals, itemValuations } from './valuations.ts';
@@ -145,11 +145,13 @@ export async function categoryList(db: Database, member: Member, categoryId: str
       ensure(await db.from('item_photos').select('*').in('item_id', ids).order('is_cover', { ascending: false }).order('created_at')) as ItemPhoto[],
     ])
     : [[] as ItemValue[], [] as ItemPhoto[]];
-  const [attachments, tags, filterTags, totals] = await Promise.all([
+  const [attachments, tags, filterTags, totals, worn] = await Promise.all([
     categoryAttachments(db, categoryId), tagsForItems(db, ids), categoryTags(db, categoryId), collectionTotals(db, categoryId),
+    ids.length ? db.from('wear_log').select('item_id').in('item_id', ids).eq('worn_on', todayIn()) : null,
   ]);
+  const wornToday = new Set(((worn ? ensure(worn) : null) ?? [] as { item_id: string }[]).map((w) => w.item_id));
   return html(page(category.name, itemList(member, category, fields, items, values, photos, params, result.count ?? 0, pageNumber, PAGE_SIZE,
-    (ensure(attachments) ?? []) as Attachment[], tags, filterTags, totals.byCategory.get(categoryId)), member));
+    (ensure(attachments) ?? []) as Attachment[], tags, filterTags, totals.byCategory.get(categoryId), wornToday), member));
 }
 
 export async function itemGet(db: Database, member: Member, categoryId: string, id: string, mode: string, url: URL) {

@@ -390,12 +390,14 @@ select pg_temp.check_permission((select count(*) = 1 from public.accuracy_checks
 select pg_temp.denied($q$insert into public.accuracy_checks (item_id, checked_on, seconds_per_day)
   values ('10000000-0000-0000-0000-0000000000b2', '2026-12-20', 1)$q$, 'viewer cannot add accuracy checks');
 update public.categories set tracks_accuracy = false where true; -- RLS leaves categories to the owner
+update public.categories set today_action = 'Fished with it today' where true;
 delete from public.accuracy_checks where id = 'a1000000-0000-0000-0000-0000000000b2';
 reset role;
 select pg_temp.check_permission(exists (select from public.wear_log where item_id = '10000000-0000-0000-0000-0000000000b2')
   and exists (select from public.accuracy_checks where id = 'a1000000-0000-0000-0000-0000000000b2')
-  and (select tracks_accuracy from public.categories where name = 'Alpha'),
-  'viewer cannot delete wear or accuracy; member cannot change the category flag');
+  and (select tracks_accuracy from public.categories where name = 'Alpha')
+  and not exists (select from public.categories where today_action is not null),
+  'viewer cannot delete wear or accuracy; member cannot change category flags or action text');
 set local role authenticated;
 
 -- Status and provenance.

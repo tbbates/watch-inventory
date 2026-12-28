@@ -234,6 +234,12 @@ th { color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .inline-form { display: inline; margin: 0; }
 .rotation li { gap: 1rem; }
+.rotation li > span > .muted { display: block; margin-top: .2rem; font-size: .9rem; }
+form.inline-actions { align-items: end; }
+.card-wrap { position: relative; display: grid; }
+.corner-action { position: absolute; top: .55rem; right: .55rem; margin: 0; }
+.corner-button { display: grid; place-items: center; width: 2.4rem; height: 2.4rem; padding: 0; cursor: pointer; border: 1px solid var(--accent); border-radius: 999px; background: var(--white); color: var(--accent); }
+.corner-button:hover, .corner-button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
 .status { display: inline-block; font-size: .72rem; font-weight: 600; letter-spacing: .02em; padding: .1rem .5rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
 .tag-remove { border: 0; background: none; color: inherit; cursor: pointer; padding: 0 .1rem; font-size: .9rem; line-height: 1; }
 .site-search { margin-left: auto; }

@@ -12,8 +12,11 @@ export function mfaState(role: Role | undefined, hasAuthenticator: boolean, leve
 export type FieldType = 'text' | 'number' | 'date' | 'money' | 'boolean' | 'select';
 export type Category = {
   id: string; name: string; icon_path: string | null; icon_title: string | null; hide_name: boolean; position: number;
-  tracks_accuracy?: boolean;
+  tracks_accuracy?: boolean; today_action?: string | null;
 };
+export const todayAction = (category?: Pick<Category, 'today_action'>) => category?.today_action?.trim() || 'Wore it today';
+// Custom action text means the item isn't worn, so stats say used.
+export const usedWord = (category?: Pick<Category, 'today_action'>) => (category?.today_action?.trim() ? 'used' : 'worn');
 export type AccuracyCheck = { id: string; item_id: string; checked_on: string; seconds_per_day: string | number; note: string | null; created_at: string };
 export type CategoryField = {
   id: string; category_id: string; label: string; field_type: FieldType;
