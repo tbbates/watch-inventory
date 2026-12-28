@@ -1,4 +1,4 @@
--- OAuth (MCP) tokens: journal writes and tags only, no deletes, owner rights only
+-- OAuth (MCP) tokens: journal writes, tags, new items and photos only, no deletes, owner rights only
 -- for a client approved from a two-factor session. Rolled back.
 begin;
 
@@ -141,16 +141,31 @@ select pg_temp.check((select count(*) = 1 from public.add_item_tags('10000000-00
   'member token adds tags');
 insert into public.attachments (item_id, url, label) values ('10000000-0000-0000-0000-0000000000a1', 'https://example.test/x', 'X');
 
+-- Items, values, photo rows and photos may be added where the member edits.
+insert into public.items (id, category_id, title)
+  values ('10000000-0000-0000-0000-0000000000a9', 'a0000000-0000-0000-0000-000000000001', 'Black Bay');
+insert into public.item_values (item_id, field_id, value_text)
+  values ('10000000-0000-0000-0000-0000000000a9', 'f0000000-0000-0000-0000-0000000000fa', '79030N');
+insert into storage.objects (bucket_id, name) values ('watch-photos', '10000000-0000-0000-0000-0000000000a9/two.jpg');
+insert into public.item_photos (item_id, path, filename)
+  values ('10000000-0000-0000-0000-0000000000a9', '10000000-0000-0000-0000-0000000000a9/two.jpg', 'two.jpg');
+
 -- No deletes anywhere, no edits outside the journal.
 select pg_temp.attempt(format('delete from %s where true', t)) from unnest(array['public.journal_entries',
-  'public.journal_sources', 'public.item_tags', 'public.attachments', 'public.items', 'public.item_valuations', 'public.service_records', 'public.wear_log', 'public.accuracy_checks', 'storage.objects']) t;
+  'public.journal_sources', 'public.item_tags', 'public.attachments', 'public.items', 'public.item_values', 'public.item_photos', 'public.item_valuations', 'public.service_records', 'public.wear_log', 'public.accuracy_checks', 'storage.objects']) t;
 select pg_temp.attempt($q$update public.service_records set work_done = 'Changed' where true$q$);
 select pg_temp.attempt($q$update public.items set next_service_due = '2030-01-01' where true$q$);
 select pg_temp.attempt($q$update public.items set status = 'sold' where true$q$);
 select pg_temp.attempt($q$update public.items set title = 'Renamed' where true$q$);
-select pg_temp.fails($q$insert into public.items (category_id, title) values ('a0000000-0000-0000-0000-000000000001', 'New')$q$, 'create item');
-select pg_temp.fails($q$insert into public.item_values (item_id, field_id, value_text)
-  values ('10000000-0000-0000-0000-0000000000a1', 'f0000000-0000-0000-0000-0000000000fa', 'x')$q$, 'item values');
+select pg_temp.attempt($q$update public.item_values set value_text = 'Changed' where true$q$);
+select pg_temp.attempt($q$update public.item_photos set filename = 'changed.jpg' where true$q$);
+select pg_temp.attempt($q$update storage.objects set name = name || '.x' where true$q$);
+select pg_temp.fails($q$insert into public.items (category_id, title) values ('b0000000-0000-0000-0000-000000000002', 'New')$q$,
+  'create item in a viewer category');
+select pg_temp.fails($q$insert into storage.objects (bucket_id, name)
+  values ('watch-photos', '10000000-0000-0000-0000-0000000000b2/x.jpg')$q$, 'photo for a viewer item');
+select pg_temp.fails($q$insert into storage.objects (bucket_id, name)
+  values ('blog-photos', '10000000-0000-0000-0000-0000000000a1/x.jpg')$q$, 'upload outside watch-photos');
 select pg_temp.fails($q$insert into public.item_valuations (item_id, amount, currency, as_of, source)
   values ('10000000-0000-0000-0000-0000000000a1', 1, 'USD', '2026-01-01', 'market')$q$, 'add a valuation');
 select pg_temp.fails($q$insert into public.service_records (item_id, serviced_on, work_done)
@@ -172,8 +187,11 @@ select pg_temp.check(not exists (select from public.items where next_service_due
 select pg_temp.check(not exists (select from public.items where status <> 'owned'), 'status unchanged');
 select pg_temp.check((select count(*) = 1 from public.wear_log) and (select count(*) = 1 from public.accuracy_checks),
   'wear and accuracy survive');
-select pg_temp.check((select count(*) = 4 from public.items where title <> 'Renamed'), 'items survive unrenamed');
-select pg_temp.check((select count(*) = 1 from storage.objects where bucket_id = 'watch-photos'), 'storage objects survive');
+select pg_temp.check((select count(*) = 5 from public.items where title <> 'Renamed'), 'items survive unrenamed, new item kept');
+select pg_temp.check((select count(*) = 1 from public.item_values where value_text = '79030N'), 'values kept unchanged');
+select pg_temp.check((select count(*) = 2 from public.item_photos where filename <> 'changed.jpg'), 'photo rows kept unchanged');
+select pg_temp.check((select count(*) = 2 from storage.objects where bucket_id = 'watch-photos' and name not like '%.x'), 'storage objects survive unrenamed');
+select pg_temp.check(not exists (select from storage.objects where bucket_id <> 'watch-photos'), 'no upload outside watch-photos');
 set local role authenticated;
 
 -- Owner through Claude: no owner rights until the client is approved at aal2.
@@ -192,11 +210,13 @@ select public.record_oauth_approval('c1000000-0000-0000-0000-000000000001');
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'c1000000-0000-0000-0000-000000000001');
 select pg_temp.check(watch_inventory_private.is_owner(), 'approved client gives owner rights');
 select pg_temp.check(public.has_owner_rights(), 'has_owner_rights agrees after approval');
-select pg_temp.check((select count(*) = 4 from public.items), 'approved owner token reads every category');
+select pg_temp.check((select count(*) = 5 from public.items), 'approved owner token reads every category');
 select pg_temp.check((select changed from public.add_journal_text('10000000-0000-0000-0000-0000000000c3', null, 'Owner note')),
   'approved owner token writes the journal');
 select pg_temp.attempt('delete from public.categories where true');
 select pg_temp.fails($q$insert into public.categories (name, position) values ('New', 9)$q$, 'owner token creates category');
+select pg_temp.fails($q$insert into storage.objects (bucket_id, name)
+  values ('blog-photos', '50000000-0000-0000-0000-000000000001/x.jpg')$q$, 'owner token uploads a blog photo');
 select pg_temp.attempt($q$update public.tags set name = 'renamed' where true$q$);
 select pg_temp.fails($q$select public.restore_collection('{"version":2}', false)$q$, 'owner token restores');
 select pg_temp.check((select count(*) = 3 from public.categories where name in ('Alpha', 'Beta', 'Gamma')), 'categories survive');
