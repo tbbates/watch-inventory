@@ -16,6 +16,7 @@ import { itemTagPost, tagsGet, tagsPost } from '../../lib/tags.ts';
 import { itemValuationPost } from '../../lib/valuations.ts';
 import { itemServicePost } from '../../lib/service.ts';
 import { suggestionsPost } from '../../lib/suggest.ts';
+import { photosGet, photosPost } from '../../lib/inbox.ts';
 import { remindersGet } from '../../lib/reminders.ts';
 import { itemAccuracyPost, itemWearPost, rotationGet } from '../../lib/wear.ts';
 import { homePage, issuePage, privacyPage } from '../../lib/views.ts';
@@ -73,6 +74,7 @@ export async function GET(request: Request) {
     }
     if (section === 'sharing' && !p1) return await sharingGet(db, member, request, url);
     if (section === 'ai' && !p1) return await aiGet(db, member, url);
+    if (section === 'photos' && !p1) return await photosGet(db, member, url);
     if (section === 'tags' && !p2) return await tagsGet(db, member, p1, url);
     if (section === 'search' && !p1) return await searchGet(db, member, url);
     if (section === 'rotation' && !p1) return await rotationGet(db, member, url);
@@ -92,6 +94,10 @@ export async function POST(request: Request) {
   const [section, p1, p2, p3, p4, p5] = parts;
   const uploading = parts.at(-1) === 'upload' || section === 'restore';
   try {
+    // Shares normally stop at the service worker; this only runs before it is installed.
+    if (url.pathname === '/photos/share') {
+      return redirect(`/photos?${new URLSearchParams({ message: 'Open Zeit Safe once on this phone, then share the photos again.' })}`);
+    }
     assertOrigin(request);
     if (section === 'restore' && p1 && !p2) {
       const db = await database();
@@ -105,6 +111,7 @@ export async function POST(request: Request) {
     if (section === 'oauth' && p1 === 'consent' && !p2) return await consentPost(db, member, form);
     if (section === 'sharing') return await sharingPost(db, member, parts, form);
     if (section === 'ai' && p1 && !p2) return await aiPost(db, member, p1, form);
+    if (section === 'photos' && p1 && !p2) return await photosPost(db, member, p1, form);
     if (section === 'tags' && p1 && p2 && !p3) return await tagsPost(db, member, p1, p2, form);
     if (section === 'categories') {
       if (uuid(p1) && p2 === 'upload') return await upload(db, member, 'category-icon', p1, form);

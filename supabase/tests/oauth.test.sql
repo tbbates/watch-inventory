@@ -1,6 +1,7 @@
 -- OAuth (MCP) tokens: journal writes, tags, new items and photos only, no deletes, owner rights only
 -- for a client approved from a two-factor session. Rolled back.
 begin;
+set local storage.allow_delete_query = 'true';
 
 create function pg_temp.check(passed boolean, description text)
 returns void language plpgsql as $$
@@ -90,6 +91,8 @@ insert into public.accuracy_checks (item_id, checked_on, seconds_per_day, create
   ('10000000-0000-0000-0000-0000000000a1', '2026-12-01', 2, '00000000-0000-0000-0000-000000000001');
 insert into public.service_records (item_id, serviced_on, work_done, created_by) values
   ('10000000-0000-0000-0000-0000000000a1', '2026-01-01', 'Overhaul', '00000000-0000-0000-0000-000000000001');
+insert into public.blog_posts (id, slug, title, body) values
+  ('50000000-0000-0000-0000-000000000001', 'first', 'First post', 'Hello');
 
 set local role authenticated;
 
@@ -150,6 +153,23 @@ insert into storage.objects (bucket_id, name) values ('watch-photos', '10000000-
 insert into public.item_photos (item_id, path, filename)
   values ('10000000-0000-0000-0000-0000000000a9', '10000000-0000-0000-0000-0000000000a9/two.jpg', 'two.jpg');
 
+-- Inbox photos: added and removed by the member's own token.
+insert into storage.objects (bucket_id, name)
+  values ('photo-inbox', '00000000-0000-0000-0000-000000000002/a0000000-0000-0000-0000-0000000000a1.jpg');
+insert into public.inbox_photos (path, filename, size)
+  values ('00000000-0000-0000-0000-000000000002/a0000000-0000-0000-0000-0000000000a1.jpg', 'dial.jpg', 1000);
+insert into storage.objects (bucket_id, name)
+  values ('photo-inbox', '00000000-0000-0000-0000-000000000002/a0000000-0000-0000-0000-0000000000a2.jpg');
+delete from storage.objects where name = '00000000-0000-0000-0000-000000000002/a0000000-0000-0000-0000-0000000000a2.jpg';
+select pg_temp.check(not exists (select from storage.objects where name like '%a2.jpg'), 'token removes its own inbox file');
+-- Attachments may be uploaded for editable items only.
+insert into storage.objects (bucket_id, name)
+  values ('attachments', 'i/10000000-0000-0000-0000-0000000000a1/a0000000-0000-0000-0000-0000000000a3');
+select pg_temp.fails($q$insert into storage.objects (bucket_id, name)
+  values ('attachments', 'i/10000000-0000-0000-0000-0000000000b2/a0000000-0000-0000-0000-0000000000a4')$q$, 'attachment for a viewer item');
+select pg_temp.fails($q$select public.set_blog_image('50000000-0000-0000-0000-000000000001',
+  '50000000-0000-0000-0000-000000000001/a0000000-0000-0000-0000-0000000000a5.jpg')$q$, 'member sets a blog image');
+
 -- No deletes anywhere, no edits outside the journal.
 select pg_temp.attempt(format('delete from %s where true', t)) from unnest(array['public.journal_entries',
   'public.journal_sources', 'public.item_tags', 'public.attachments', 'public.items', 'public.item_values', 'public.item_photos', 'public.item_valuations', 'public.service_records', 'public.wear_log', 'public.accuracy_checks', 'storage.objects']) t;
@@ -191,7 +211,9 @@ select pg_temp.check((select count(*) = 5 from public.items where title <> 'Rena
 select pg_temp.check((select count(*) = 1 from public.item_values where value_text = '79030N'), 'values kept unchanged');
 select pg_temp.check((select count(*) = 2 from public.item_photos where filename <> 'changed.jpg'), 'photo rows kept unchanged');
 select pg_temp.check((select count(*) = 2 from storage.objects where bucket_id = 'watch-photos' and name not like '%.x'), 'storage objects survive unrenamed');
-select pg_temp.check(not exists (select from storage.objects where bucket_id <> 'watch-photos'), 'no upload outside watch-photos');
+select pg_temp.check(not exists (select from storage.objects where bucket_id not in ('watch-photos', 'photo-inbox', 'attachments')),
+  'no upload outside watch-photos, the inbox and attachments');
+select pg_temp.check((select count(*) = 1 from storage.objects where bucket_id = 'attachments'), 'attachment upload kept');
 set local role authenticated;
 
 -- Owner through Claude: no owner rights until the client is approved at aal2.
@@ -215,12 +237,22 @@ select pg_temp.check((select changed from public.add_journal_text('10000000-0000
   'approved owner token writes the journal');
 select pg_temp.attempt('delete from public.categories where true');
 select pg_temp.fails($q$insert into public.categories (name, position) values ('New', 9)$q$, 'owner token creates category');
+insert into storage.objects (bucket_id, name)
+  values ('blog-photos', '50000000-0000-0000-0000-000000000001/a0000000-0000-0000-0000-0000000000a6.jpg');
+select pg_temp.check(public.set_blog_image('50000000-0000-0000-0000-000000000001',
+  '50000000-0000-0000-0000-000000000001/a0000000-0000-0000-0000-0000000000a6.jpg') is null, 'approved owner sets a blog image');
+select pg_temp.fails($q$select public.set_blog_image('50000000-0000-0000-0000-000000000001', 'elsewhere/x.jpg')$q$,
+  'blog image outside the post folder');
+select pg_temp.attempt($q$update public.blog_posts set title = 'Changed' where true$q$);
 select pg_temp.fails($q$insert into storage.objects (bucket_id, name)
-  values ('blog-photos', '50000000-0000-0000-0000-000000000001/x.jpg')$q$, 'owner token uploads a blog photo');
+  values ('category-icons', 'a0000000-0000-0000-0000-000000000001/x.png')$q$, 'owner token uploads a category icon');
+select pg_temp.attempt($q$delete from storage.objects where bucket_id = 'blog-photos'$q$);
 select pg_temp.attempt($q$update public.tags set name = 'renamed' where true$q$);
 select pg_temp.fails($q$select public.restore_collection('{"version":2}', false)$q$, 'owner token restores');
 select pg_temp.check((select count(*) = 3 from public.categories where name in ('Alpha', 'Beta', 'Gamma')), 'categories survive');
 select pg_temp.check(not exists (select from public.tags where name = 'renamed'), 'tag not renamed');
+select pg_temp.check((select title = 'First post' and image_path like '%a6.jpg' from public.blog_posts), 'only the blog image changed');
+select pg_temp.check((select count(*) = 1 from storage.objects where bucket_id = 'blog-photos'), 'blog photo not deleted by token');
 
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'c2000000-0000-0000-0000-000000000002');
 select pg_temp.check(watch_inventory_private.is_owner() is false, 'another client is not approved');

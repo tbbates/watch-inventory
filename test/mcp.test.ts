@@ -57,3 +57,106 @@ test('suggest_similar prompt names the category and both tools', async () => {
   assert.ok(text.includes('collection_profile') && text.includes('add_wishlist_item'));
   assert.ok(toolNames.includes('collection_profile') && toolNames.includes('add_wishlist_item'));
 });
+
+const fieldRows = [
+  { id: 'f1', category_id: 'c', label: 'Reference', field_type: 'text', options: null, position: 0, required: false },
+  { id: 'f2', category_id: 'c', label: 'Purchase price', field_type: 'money', options: null, position: 1, required: false },
+  { id: 'f3', category_id: 'c', label: 'Box', field_type: 'boolean', options: null, position: 2, required: false },
+  { id: 'f4', category_id: 'c', label: 'Dial', field_type: 'select', options: ['Black', 'Blue'], position: 3, required: false },
+] as const;
+
+test('fieldsForm maps labels to the web form shape', async () => {
+  const { fieldsForm } = await import('../lib/mcp/tools.ts');
+  const form = fieldsForm(fieldRows as never, ' Black Bay 58 ', [
+    { field: 'reference', value: '79030N' }, { field: ' PURCHASE PRICE ', value: '3900', currency: 'usd' },
+    { field: 'Box', value: 'true' }, { field: 'Dial', value: 'Blue' },
+  ]);
+  assert.equal(form.get('title'), 'Black Bay 58');
+  assert.equal(form.get('f1'), '79030N');
+  assert.equal(form.get('f2'), '3900');
+  assert.equal(form.get('f2_currency'), 'usd');
+  assert.equal(form.get('f3'), 'on');
+  assert.equal(form.get('f4'), 'Blue');
+  assert.equal(fieldsForm(fieldRows as never, 'x', [{ field: 'Box', value: 'false' }]).has('f3'), false);
+});
+
+test('fieldsForm explains unknown, repeated and bad values', async () => {
+  const { fieldsForm, fieldList } = await import('../lib/mcp/tools.ts');
+  assert.equal(fieldList(fieldRows as never), 'Reference; Purchase price; Box; Dial (Black, Blue)');
+  assert.throws(() => fieldsForm(fieldRows as never, 'x', [{ field: 'Caliber', value: '1' }]),
+    /No field named "Caliber"\. Fields: Reference; Purchase price; Box; Dial \(Black, Blue\)\./);
+  assert.throws(() => fieldsForm(fieldRows as never, 'x', [{ field: 'Dial', value: 'Blue' }, { field: 'dial', value: 'Black' }]), /given twice/);
+  assert.throws(() => fieldsForm(fieldRows as never, 'x', [{ field: 'Box', value: 'yes' }]), /true or false/);
+});
+
+test('inbox tool schemas and move targets', async () => {
+  const { schemas, toMoveTarget } = await import('../lib/mcp/tools.ts');
+  const id = '10000000-0000-0000-0000-0000000000a1';
+  assert.equal(schemas.importUrls.safeParse({ urls: Array(6).fill('https://x.test/a.jpg') }).success, false);
+  assert.equal(schemas.inbox.safeParse({ limit: 11 }).success, false);
+  assert.equal(schemas.move.safeParse({ photo_ids: Array(21).fill(id), target: { item_id: id } }).success, false);
+  assert.equal(schemas.owned.safeParse({ category_id: id, title: 'x', status: 'sold' }).success, false);
+  assert.equal(schemas.owned.parse({ category_id: id, title: 'x' }).status, 'owned');
+  const target = (t: unknown) => toMoveTarget(schemas.move.parse({ photo_ids: [id], target: t }).target);
+  assert.deepEqual(target({ item_id: id }), { kind: 'photos', item_id: id });
+  assert.deepEqual(target({ item_id: id, as: 'attachment' }), { kind: 'attachment', item_id: id });
+  assert.deepEqual(target({ item_id: id, entry_id: id }), { kind: 'journal', item_id: id, entry_id: id });
+  assert.deepEqual(target({ post_id: id }), { kind: 'blog', post_id: id });
+});
+
+const ID = '10000000-0000-0000-0000-0000000000a1';
+const owner = { user_id: 'u', email: 'o@x.test', role: 'owner', access: {} };
+
+// Chainable fake: every call returns itself, awaiting yields the table's result.
+function fakeDb(results: Record<string, { data?: unknown; error?: { code: string; message: string } | null }>, calls: string[] = []) {
+  const chain = (name: string): unknown => new Proxy({}, {
+    get: (_t, key) => key === 'then'
+      ? (ok: (v: unknown) => void) => ok({ data: null, error: null, ...results[name] })
+      : () => chain(name),
+  });
+  return { from: (t: string) => { calls.push(t); return chain(t); }, rpc: (n: string) => { calls.push(n); return chain(n); } };
+}
+
+test('add_owned_item: later-step failure returns item_id with a warning', async () => {
+  const { tools } = await import('../lib/mcp/tools.ts');
+  const db = fakeDb({
+    category_fields: { data: [{ id: 'f1', category_id: ID, label: 'Reference', field_type: 'text', options: null, position: 0, required: false }] },
+    items: { data: { id: ID } },
+    item_values: { error: { code: 'XX000', message: 'boom' } },
+  });
+  const out = await tools.add_owned_item({ db, member: owner, origin: 'https://zs.test' } as never,
+    { category_id: ID, title: 'BB58', status: 'owned', fields: [{ field: 'Reference', value: '79030N' }] } as never) as Record<string, unknown>;
+  assert.equal(out.item_id, ID);
+  assert.match(String(out.warning), /Don't add it again/);
+});
+
+test('add_owned_item: insert failure before the item still throws', async () => {
+  const { tools } = await import('../lib/mcp/tools.ts');
+  const db = fakeDb({ category_fields: { data: [] }, items: { error: { code: 'XX000', message: 'boom' } } });
+  await assert.rejects(tools.add_owned_item({ db, member: owner, origin: 'https://zs.test' } as never,
+    { category_id: ID, title: 'BB58', status: 'owned' } as never), /Couldn't add to this category/);
+});
+
+test('move target: malformed targets are rejected, valid ones parse', async () => {
+  const { schemas } = await import('../lib/mcp/tools.ts');
+  const parse = (target: unknown) => schemas.move.safeParse({ photo_ids: [ID], target }).success;
+  assert.equal(parse({ item_id: ID, as: 'bogus' }), false);
+  assert.equal(parse({ item_id: ID, post_id: ID }), false);
+  assert.equal(parse({ item_id: ID, extra: 1 }), false);
+  assert.equal(parse({ item_id: ID }), true);
+  assert.equal(parse({ item_id: ID, as: 'attachment' }), true);
+  assert.equal(parse({ item_id: ID, entry_id: ID }), true);
+  assert.equal(parse({ post_id: ID }), true);
+});
+
+test('import_photos_from_urls refuses private and http addresses before any io', async () => {
+  const { tools } = await import('../lib/mcp/tools.ts');
+  const calls: string[] = [];
+  const db = fakeDb({}, calls);
+  const out = await tools.import_photos_from_urls({ db, member: owner, origin: 'https://zs.test' } as never,
+    { urls: ['https://127.0.0.1/a.jpg', 'http://x.test/a.jpg'] }) as { results: { saved: boolean; reason: string }[] };
+  assert.deepEqual(out.results.map((r) => r.saved), [false, false]);
+  assert.match(out.results[0].reason, /not public/);
+  assert.match(out.results[1].reason, /https/);
+  assert.deepEqual(calls, []);
+});
