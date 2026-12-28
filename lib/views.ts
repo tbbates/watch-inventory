@@ -1,5 +1,8 @@
 import { accuracyWarning, canEdit, dateLabel, displayFieldValue, dueText, signedSeconds, todayAction, todayIn, usedWord, wearStats, escape as e, includedLabels, isImageName, money, showChoices, statusLabels, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
 import type { AccuracyCheck, Attachment, Category, RotationRow, CategoryField, DueRow, Entry, Item, ItemPhoto, ItemValue, Member, Post, Price, ServiceRecord, Tag, Valuation, ValueSummary } from './model.ts';
+import { providers } from './ai-providers.ts';
+import type { Provider } from './ai-providers.ts';
+import type { Suggestion } from './suggest.ts';
 import { Marked } from 'marked';
 
 type Authenticator = { id: string; friendly_name?: string; created_at: string };
@@ -33,6 +36,7 @@ ${member ? '<a href="/">Collection</a><a href="/rotation">Rotation</a>' : ''}<a 
 ${member?.role === 'owner' ? '<a href="/categories">Categories</a>' : ''}
 ${member ? `<details class="settings"${settingsOpen ? ' open' : ''}><summary>Settings</summary><a href="/report">Insurance report</a><a href="/tags">Tags</a>
 ${member.role === 'owner' ? '<a href="/sharing">Sharing</a>' : ''}<a href="/mfa">Two-factor</a>
+<a href="/ai">AI provider</a>
 <form action="/auth/sign-out" method="post"><button>Sign out</button></form></details>` : '<a href="/sign-in">Sign in</a>'}
 </nav></aside><main id="main" class="container">${content}<footer class="site-footer"><a href="/privacy">Privacy</a></footer></main></div></body></html>`;
 }
@@ -61,13 +65,16 @@ export function privacyPage(member?: Member | null) {
   <h2>Who can see it</h2>
   <ul><li>The collection owner sees everything.</li>
   <li>Invited members see only the categories they are given, as a viewer or an editor.</li>
-  <li>Apps the owner connects (eg: Claude through the Zeit Safe connector) can read the collection and add journal entries,
-  tags and links. They cannot delete anything.</li>
+  <li>Apps the owner connects (eg: Claude through the Zeit Safe connector) can read the collection and add wishlist items,
+  journal entries, tags and links. They cannot delete anything.</li>
   <li>Blog posts are public once published.</li></ul>
   <h2>Services that handle it</h2>
   <ul><li><strong>Supabase</strong> stores the database and files and handles sign-in.</li>
   <li><strong>Vercel</strong> hosts the site and keeps short-lived request logs.</li>
   <li><strong>Proton Mail</strong> sends service reminder emails.</li>
+  <li><strong>The AI provider a member chooses</strong> (Anthropic, OpenAI or xAI) receives, through that member's own API key, the titles
+  of held and wishlist items in a category, the text and choice field values and tags of held items, and names dismissed as suggestions,
+  only when they click Suggest similar. Prices and dates are not sent. Members' API keys are stored encrypted.</li>
   <li><strong>GitHub</strong>, through utterances, loads blog comments only when you open a post's discussion.</li></ul>
   <p>Fonts and scripts are served from this site, so no other service sees your visit.</p>
   <h2>Cookies</h2>
@@ -298,6 +305,46 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
     ${pageNumber < pages ? collectionLink(category.id, params, { page: String(pageNumber + 1) }, 'Next') : ''}
   </nav>` : ''}
   </section>${attachmentsSection(`/c/${category.id}/attachments`, attachments, editable)}`;
+}
+
+export type SuggestionsView = { categoryId: string; editable: boolean; enabled: boolean; needsKey: boolean; suggestions: Suggestion[] | null; note: string };
+
+export function suggestionsPanel(v: SuggestionsView) {
+  const canRun = v.editable && v.enabled;
+  const hint = v.editable && v.needsKey ? '<p>Add your AI provider key in <a href="/ai">Settings</a> to get suggestions.</p>' : '';
+  if (!v.suggestions && !canRun && !hint) return '';
+  const base = `/c/${v.categoryId}/suggestions`;
+  const swap = 'data-hx-target="#suggestions" data-hx-swap="outerHTML"';
+  const action = (kind: string, label: string, s: Suggestion, secondary = false) =>
+    `<form method="post" action="${base}/${kind}" data-hx-post="${base}/${kind}" ${swap}>
+    <input type="hidden" name="name" value="${e(s.name)}"><input type="hidden" name="reason" value="${e(s.reason)}">
+    <input type="hidden" name="source_url" value="${e(s.source_url)}">
+    <button class="button${secondary ? ' secondary' : ''}">${label}</button></form>`;
+  const card = (s: Suggestion) => `<li><h3>${e(s.name)}</h3><p>${e(s.reason)}</p>
+    <a href="${e(s.source_url)}" target="_blank" rel="noopener noreferrer">Source</a>
+    ${v.editable ? `<div class="inline-actions">${action('wishlist', 'Add to wishlist', s)}${action('dismiss', 'Not interested', s, true)}</div>` : ''}</li>`;
+  const run = canRun ? `<form method="post" action="${base}" data-hx-post="${base}" ${swap} data-hx-disabled-elt="find button">
+    <button class="button secondary">${v.suggestions ? 'Refresh suggestions' : 'Suggest similar'}</button>
+    <span class="htmx-indicator">Searching. This can take a minute.</span></form>` : '';
+  const list = !v.suggestions ? ''
+    : v.suggestions.length ? `<ul>${v.suggestions.map(card).join('')}</ul>` : '<p>No suggestions left. Refresh for more.</p>';
+  return `<section id="suggestions"><div class="page-heading"><h2>Similar to your collection</h2>${run}</div>
+  ${v.note ? notice(v.note) : ''}${hint}${list}</section>`;
+}
+
+export function aiSettings(current: { provider: Provider; key_hint: string } | null, ready: boolean, message?: string) {
+  const options = (Object.keys(providers) as Provider[]).map((p) =>
+    `<option value="${p}"${current?.provider === p ? ' selected' : ''}>${e(providers[p].label)}</option>`).join('');
+  const body = !ready ? '<p>AI suggestions are not set up on this site yet.</p>' : `
+    ${current ? `<p>Using ${e(providers[current.provider].label)} key ending ${e(current.key_hint)}.</p>
+    <form method="post" action="/ai/remove"><button class="button secondary">Remove key</button></form>` : '<p>No key saved.</p>'}
+    <form method="post" action="/ai/save">
+      <label>Provider <select name="provider">${options}</select></label>
+      <label>API key <input type="password" name="api_key" autocomplete="off" maxlength="500" required></label>
+      <button class="button">${current ? 'Replace key' : 'Save key'}</button>
+    </form>`;
+  return `<div class="page-heading"><h1>AI provider</h1></div>${message ? notice(message) : ''}
+  <p>Suggest similar uses your own AI account. Your key is stored encrypted and is never shown again.</p>${body}`;
 }
 
 function fieldInput(field: CategoryField, v?: ItemValue) {
