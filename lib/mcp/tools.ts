@@ -1,10 +1,11 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import { suggestPromptText } from '../assistants.ts';
 import { databaseForToken, HttpError } from '../http.ts';
 import type { Database } from '../http.ts';
 import { deleteInboxPhotos, listInbox, moveInboxPhotos, previewOf, saveToInbox } from '../inbox.ts';
 import type { MoveTarget } from '../inbox.ts';
-import { canEdit, canView, displayFieldValue, InputError, itemFromForm } from '../model.ts';
+import { canEdit, canView, displayFieldValue, fieldValueFromForm, InputError, itemFromForm } from '../model.ts';
 import type { CategoryField, ItemValue, Member } from '../model.ts';
 import { picksFromLabels } from '../merge.ts';
 import { checkImageUrl, fetchImage, FetchRefused, filenameFromUrl } from '../photo-fetch.ts';
@@ -22,6 +23,12 @@ const source = z.object({
   duration_ms: z.number().int().nonnegative().optional(),
   title: z.string().max(255).optional().describe('Recording name, shown as the source label'),
 }).optional().describe('Where the text came from. With a source, repeating the call never makes a second copy.');
+
+const fieldEntry = z.object({
+  field: z.string().min(1).max(100).describe('Field label in this category, eg: "Reference"'),
+  value: z.string().max(10000).describe('Dates as YYYY-MM-DD, booleans as true or false, money as the amount'),
+  currency: z.string().max(3).optional().describe('Three-letter currency for money fields, eg: USD'),
+});
 
 export const schemas = {
   none: z.object({}),
@@ -68,11 +75,7 @@ export const schemas = {
     category_id: uuid,
     title: text(160).describe('Name as the owner says it, eg: "Tudor Black Bay 58"'),
     status: z.enum(['owned', 'in_service', 'loaned']).default('owned'),
-    fields: z.array(z.object({
-      field: z.string().min(1).max(100).describe('Field label in this category, eg: "Reference"'),
-      value: z.string().max(10000).describe('Dates as YYYY-MM-DD, booleans as true or false, money as the amount'),
-      currency: z.string().max(3).optional().describe('Three-letter currency for money fields, eg: USD'),
-    })).max(50).optional(),
+    fields: z.array(fieldEntry).max(50).optional(),
     tags: z.array(z.string().min(1).max(40)).max(10).optional(),
     note: text(MAX_ENTRY).optional().describe('Becomes the first journal entry'),
   }),
@@ -97,6 +100,7 @@ export const schemas = {
     take_from_drop: z.array(z.string().min(1).max(100)).max(100).default([])
       .describe('Details whose value should come from the dropped item, by label as get_item shows them, plus "title" or "status". Others keep the kept item\'s value; empty ones are filled from the dropped item.'),
   }),
+  fill: z.object({ item_id: uuid, fields: z.array(fieldEntry).min(1).max(50) }),
 };
 
 export const appendFits = (current: string, addition: string) => current.length + 2 + addition.length <= MAX_ENTRY;
@@ -107,12 +111,6 @@ export function plainSnippet(html: string) {
 
 export const itemLink = (origin: string, category: string, item: string) => `${origin}/c/${category}/${item}#journal`;
 export const entryLink = (origin: string, category: string, item: string, entry: string) => `${origin}/c/${category}/${item}#entry-${entry}`;
-
-export const suggestPromptText = (category: string) => `Look at my "${category}" category in Zeit Safe. `
-  + 'Find its id with list_categories, then call collection_profile. Suggest about 5 lesser-known makers, artists or models '
-  + 'similar in style, era or maker to what I hold, skipping anything I hold, have on my wishlist or dismissed. '
-  + 'Give a one-line reason and a source link for each. Then ask which ones to save, and add those with add_wishlist_item, '
-  + 'putting the reason and link in note.';
 
 export const fieldList = (fields: CategoryField[]) => fields.map((f) =>
   f.field_type === 'select' && f.options?.length ? `${f.label} (${f.options.join(', ')})` : f.label).join('; ') || 'none';
@@ -139,6 +137,50 @@ export function fieldsForm(fields: CategoryField[], title: string, entries: { fi
     if (field.field_type === 'money') form.set(`${field.id}_currency`, (entry.currency ?? '').trim());
   }
   return form;
+}
+
+export type FillEntry = z.infer<typeof fieldEntry>;
+
+// Blank fields only. Each entry goes through the web form's parser; one bad entry doesn't stop the rest.
+export function fillFromEntries(fields: CategoryField[], existing: ItemValue[], entries: FillEntry[]) {
+  const set = new Set(existing.map((v) => v.field_id));
+  const byLabel = new Map(fields.map((f) => [f.label.trim().toLowerCase(), f]));
+  const seen = new Set<string>();
+  const rows: ItemValue[] = [];
+  const filled: string[] = [];
+  const skipped: string[] = [];
+  const rejected: { field: string; reason: string }[] = [];
+  for (const entry of entries) {
+    const key = entry.field.trim().toLowerCase();
+    const field = byLabel.get(key);
+    const reject = (reason: string) => rejected.push({ field: entry.field.trim(), reason });
+    if (!field) {
+      reject(`No field named "${entry.field.trim()}". Fields: ${fieldList(fields)}.`);
+      continue;
+    }
+    if (seen.has(key)) {
+      reject(`"${field.label}" is given twice.`);
+      continue;
+    }
+    seen.add(key);
+    if (set.has(field.id)) {
+      skipped.push(field.label);
+      continue;
+    }
+    try {
+      const row = fieldValueFromForm({ ...field, required: false }, fieldsForm(fields, 'x', [entry]));
+      if (!row) {
+        reject(`No value given for ${field.label}.`);
+        continue;
+      }
+      rows.push(row);
+      filled.push(field.label);
+    } catch (error) {
+      if (!(error instanceof InputError)) throw error;
+      reject(error.message);
+    }
+  }
+  return { rows, filled, skipped, rejected };
 }
 
 type MoveInput = z.infer<typeof schemas.move>['target'];
@@ -462,6 +504,20 @@ export const tools = {
     check(await ctx.db.rpc('merge_items', { p_keep: keep_item_id, p_drop: drop_item_id, p_picks: picks }), 'merge these items');
     return { item_id: keep_item_id, merged: drop_item_id, link: itemLink(ctx.origin, item.category_id, keep_item_id) };
   },
+
+  async fill_item_fields(ctx: Ctx, { item_id, fields: entries }: z.infer<typeof schemas.fill>) {
+    const item = await itemRow(ctx.db, item_id);
+    if (!canEdit(ctx.member, item.category_id)) throw new ToolError('You have read-only access to this category.');
+    const [fieldRes, valueRes] = await Promise.all([
+      ctx.db.from('category_fields').select('*').eq('category_id', item.category_id).order('position'),
+      ctx.db.from('item_values').select('*').eq('item_id', item_id),
+    ]);
+    const fieldRows = (check(fieldRes, 'read item details') ?? []) as CategoryField[];
+    const values = (check(valueRes, 'read item details') ?? []) as ItemValue[];
+    const { rows, filled, skipped, rejected } = fillFromEntries(fieldRows, values, entries);
+    if (rows.length) check(await ctx.db.from('item_values').insert(rows.map((r) => ({ ...r, item_id }))), 'fill these details');
+    return { item_id, link: itemLink(ctx.origin, item.category_id, item_id), filled, skipped, rejected };
+  },
 };
 
 const read = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
@@ -523,6 +579,10 @@ export const definitions: { name: keyof typeof tools; title: string; description
     description: 'Merge a duplicate into another item in the same category: photos, journal, attachments, tags, values, service, '
       + 'accuracy checks and wear move to the kept item, then the duplicate is deleted. Cannot be undone; show both items '
       + 'with get_item and get a go-ahead first.' },
+  { name: 'fill_item_fields', title: 'Fill blank details', input: schemas.fill, annotations: write(true),
+    description: 'Fill blank details on an item by label, as get_item and add_owned_item use them. Details that already have a '
+      + 'value are skipped, never overwritten; the title never changes. Dates as YYYY-MM-DD, booleans as true or false, money '
+      + 'as the amount in value with the three-letter code in currency. Returns which details were filled, skipped and rejected with reasons.' },
 ];
 
 function origin() {
@@ -566,4 +626,5 @@ export const instructions = 'Zeit Safe is a private collection of valuables. Ite
   + ' To suggest similar items, use collection_profile, then add_wishlist_item for the ones the owner picks.'
   + ' To record an item the owner has, use add_owned_item. Photos attached in chat can\'t reach Zeit Safe: send the photos_link, '
   + 'then use list_inbox_photos and move_inbox_photos; use import_photos_from_urls only for photos already online.'
-  + ' To merge duplicates, show both with get_item, get a go-ahead, then use merge_items.';
+  + ' To merge duplicates, show both with get_item, get a go-ahead, then use merge_items.'
+  + ' To fill blank details on an item (eg: after a web search), use fill_item_fields.';
