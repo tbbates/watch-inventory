@@ -134,15 +134,20 @@ export async function photoGet(db: Database, member: Member | null, kind: string
     const photo = ensure(await db.from('item_photos').select('path, thumb_path').eq('id', id).maybeSingle()) as
       { path: string; thumb_path: string | null } | null;
     path = (thumb && photo?.thumb_path) || photo?.path || null;
+  } else if (kind === 'inbox' && member) {
+    const photo = ensure(await db.from('inbox_photos').select('path, thumb_path').eq('id', id).maybeSingle()) as
+      { path: string; thumb_path: string | null } | null;
+    path = (thumb && photo?.thumb_path) || photo?.path || null;
   } else if (kind === 'blog') {
     path = member?.role === 'owner'
       ? ensure(await db.from('blog_posts').select('image_path').eq('id', id).maybeSingle())?.image_path
       : (await publicPost(db, id, 'id'))?.image_path;
   }
   if (!path) return new Response(null, { status: 404, headers: noCache });
-  const { data: image, error } = await db.storage.from(kind === 'item' ? 'watch-photos' : 'blog-photos').download(path);
+  const bucket = kind === 'item' ? 'watch-photos' : kind === 'inbox' ? 'photo-inbox' : 'blog-photos';
+  const { data: image, error } = await db.storage.from(bucket).download(path);
   if (error || !image) return new Response(null, { status: 404, headers: noCache });
-  return imageResponse(image, kind === 'item' ? keepADay : noCache);
+  return imageResponse(image, kind === 'blog' ? noCache : keepADay);
 }
 
 export async function iconGet(db: Database, member: Member | null, categoryId: string) {

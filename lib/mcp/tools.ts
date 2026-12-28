@@ -1,9 +1,12 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { databaseForToken } from '../http.ts';
+import { databaseForToken, HttpError } from '../http.ts';
 import type { Database } from '../http.ts';
-import { canEdit, canView, displayFieldValue } from '../model.ts';
+import { deleteInboxPhotos, listInbox, moveInboxPhotos, previewOf, saveToInbox } from '../inbox.ts';
+import type { MoveTarget } from '../inbox.ts';
+import { canEdit, canView, displayFieldValue, InputError, itemFromForm } from '../model.ts';
 import type { CategoryField, ItemValue, Member } from '../model.ts';
+import { checkImageUrl, fetchImage, FetchRefused, filenameFromUrl } from '../photo-fetch.ts';
 import { addWishlistItem, loadProfile } from '../suggest.ts';
 import type { McpAuth } from './auth.ts';
 
@@ -60,6 +63,33 @@ export const schemas = {
     title: text(160).describe('Name of the maker, artist or model'),
     note: text(MAX_ENTRY).optional().describe('Why it was suggested and a source link. Becomes the first journal entry.'),
   }),
+  owned: z.object({
+    category_id: uuid,
+    title: text(160).describe('Name as the owner says it, eg: "Tudor Black Bay 58"'),
+    status: z.enum(['owned', 'in_service', 'loaned']).default('owned'),
+    fields: z.array(z.object({
+      field: z.string().min(1).max(100).describe('Field label in this category, eg: "Reference"'),
+      value: z.string().max(10000).describe('Dates as YYYY-MM-DD, booleans as true or false, money as the amount'),
+      currency: z.string().max(3).optional().describe('Three-letter currency for money fields, eg: USD'),
+    })).max(50).optional(),
+    tags: z.array(z.string().min(1).max(40)).max(10).optional(),
+    note: text(MAX_ENTRY).optional().describe('Becomes the first journal entry'),
+  }),
+  inbox: z.object({
+    limit: z.number().int().min(1).max(10).default(10),
+    before: z.string().datetime({ offset: true }).optional().describe('Only photos added before this'),
+  }),
+  importUrls: z.object({ urls: z.array(z.string().max(2000)).min(1).max(5) }),
+  move: z.object({
+    photo_ids: z.array(uuid).min(1).max(20),
+    target: z.union([
+      z.strictObject({ item_id: uuid, entry_id: uuid }).describe('Attach to an existing journal entry'),
+      z.strictObject({ item_id: uuid, as: z.literal('attachment') }).describe('Add as an item attachment'),
+      z.strictObject({ item_id: uuid }).describe("Add to the item's photos"),
+      z.strictObject({ post_id: uuid }).describe('Set a blog post image (owner, one photo)'),
+    ]),
+  }),
+  deletePhotos: z.object({ photo_ids: z.array(uuid).min(1).max(50) }),
 };
 
 export const appendFits = (current: string, addition: string) => current.length + 2 + addition.length <= MAX_ENTRY;
@@ -77,7 +107,50 @@ export const suggestPromptText = (category: string) => `Look at my "${category}"
   + 'Give a one-line reason and a source link for each. Then ask which ones to save, and add those with add_wishlist_item, '
   + 'putting the reason and link in note.';
 
+export const fieldList = (fields: CategoryField[]) => fields.map((f) =>
+  f.field_type === 'select' && f.options?.length ? `${f.label} (${f.options.join(', ')})` : f.label).join('; ') || 'none';
+
+// Same shape the web item form posts, so itemFromForm validates it.
+export function fieldsForm(fields: CategoryField[], title: string, entries: { field: string; value: string; currency?: string }[]) {
+  const form = new FormData();
+  form.set('title', title.trim());
+  const byLabel = new Map(fields.map((f) => [f.label.trim().toLowerCase(), f]));
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    const key = entry.field.trim().toLowerCase();
+    const field = byLabel.get(key);
+    if (!field) throw new InputError(`No field named "${entry.field.trim()}". Fields: ${fieldList(fields)}.`);
+    if (seen.has(key)) throw new InputError(`"${field.label}" is given twice.`);
+    seen.add(key);
+    const raw = entry.value.trim();
+    if (field.field_type === 'boolean') {
+      if (raw.toLowerCase() === 'true') form.set(field.id, 'on');
+      else if (raw.toLowerCase() !== 'false') throw new InputError(`${field.label} must be true or false.`);
+      continue;
+    }
+    form.set(field.id, raw);
+    if (field.field_type === 'money') form.set(`${field.id}_currency`, (entry.currency ?? '').trim());
+  }
+  return form;
+}
+
+type MoveInput = z.infer<typeof schemas.move>['target'];
+export function toMoveTarget(t: MoveInput): MoveTarget {
+  if ('post_id' in t) return { kind: 'blog', post_id: t.post_id };
+  if ('entry_id' in t) return { kind: 'journal', item_id: t.item_id, entry_id: t.entry_id };
+  if ('as' in t) return { kind: 'attachment', item_id: t.item_id };
+  return { kind: 'photos', item_id: t.item_id };
+}
+
 class ToolError extends Error {}
+
+type Block = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
+class ToolContent {
+  content: Block[];
+  constructor(content: Block[]) {
+    this.content = content;
+  }
+}
 
 // Readable message for a failed Supabase call. RLS refusals arrive as 42501.
 function check<T>(result: { data: T; error: { code?: string; message: string } | null }, what: string): T {
@@ -150,7 +223,7 @@ async function summaryFields(db: Database, itemIds: string[]) {
   return out;
 }
 
-const tools = {
+export const tools = {
   async list_categories(ctx: Ctx) {
     const rows = (check(await ctx.db.from('categories').select('id, name').order('position'), 'list categories') ?? []) as { id: string; name: string }[];
     return rows.map((c) => ({ id: c.id, name: c.name, role: ctx.member.role === 'owner' ? 'owner' : ctx.member.access[c.id] ?? 'viewer' }));
@@ -288,9 +361,90 @@ const tools = {
     const id = await addWishlistItem(ctx.db, category_id, title.trim(), note);
     return { item_id: id, status: 'wishlist', link: itemLink(ctx.origin, category_id, id) };
   },
+
+  async add_owned_item(ctx: Ctx, { category_id, title, status, fields: entries, tags, note }: z.infer<typeof schemas.owned>) {
+    if (!canEdit(ctx.member, category_id)) throw new ToolError(`You don't have edit access for this category.`);
+    const fieldRows = (check(await ctx.db.from('category_fields').select('*').eq('category_id', category_id).order('position'),
+      'read this category') ?? []) as CategoryField[];
+    let parsed;
+    try {
+      parsed = itemFromForm(fieldRows, fieldsForm(fieldRows, title, entries ?? []));
+    } catch (error) {
+      if (error instanceof InputError) throw new ToolError(error.message);
+      throw error;
+    }
+    const item = check(await ctx.db.from('items').insert({ category_id, title: parsed.title, status }).select('id').single(),
+      'add to this category') as { id: string };
+    // The item exists now: a failed step must not make the caller retry and add it twice.
+    const steps: [string, () => PromiseLike<{ error: { code?: string } | null }>][] = [];
+    if (parsed.values.length) steps.push(['details', () => ctx.db.from('item_values').insert(parsed.values.map((v) => ({ ...v, item_id: item.id })))]);
+    if (tags?.length) steps.push(['tags', () => ctx.db.rpc('add_item_tags', { p_item_id: item.id, p_names: tags })]);
+    if (note) steps.push(['journal note', () => ctx.db.from('journal_entries').insert({ item_id: item.id, body: note })]);
+    const failed: string[] = [];
+    for (const [step, run] of steps) {
+      try {
+        const { error } = await run();
+        if (!error) continue;
+        console.error(`add_owned_item ${step} failed: ${error.code ?? 'unknown'}`);
+      } catch {
+        console.error(`add_owned_item ${step} failed: thrown`);
+      }
+      failed.push(step);
+    }
+    return { item_id: item.id, status, link: itemLink(ctx.origin, category_id, item.id), photos_link: `${ctx.origin}/photos`,
+      ...(failed.length ? { warning: `Added, but couldn't save its ${failed.join(', ')}. Don't add it again; add the missing part on the item page.` } : {}) };
+  },
+
+  async list_inbox_photos(ctx: Ctx, { limit, before }: z.infer<typeof schemas.inbox>) {
+    const photos = await listInbox(ctx.db, limit, before);
+    const blocks: Block[] = [{ type: 'text', text: JSON.stringify(photos.map((p) => ({
+      photo_id: p.id, filename: p.filename, added: p.created_at, bytes: p.size })), null, 2) }];
+    for (const p of photos) {
+      const preview = await previewOf(ctx.db, p);
+      blocks.push(preview ? { type: 'text', text: `Preview of ${p.id}:` } : { type: 'text', text: `No preview for ${p.id} (too large).` });
+      if (preview) blocks.push({ type: 'image', ...preview });
+    }
+    return new ToolContent(blocks);
+  },
+
+  async import_photos_from_urls(ctx: Ctx, { urls }: z.infer<typeof schemas.importUrls>) {
+    const results = [];
+    for (const raw of urls) {
+      try {
+        // fetchImage does not validate; checkImageUrl must run first.
+        const url = checkImageUrl(raw);
+        const { bytes, mime } = await fetchImage(url);
+        const id = await saveToInbox(ctx.db, ctx.member.user_id, bytes, mime, filenameFromUrl(url, mime));
+        results.push({ url: raw, saved: true, photo_id: id });
+      } catch (error) {
+        results.push({ url: raw, saved: false, reason: error instanceof FetchRefused ? error.message : "Couldn't save it. Try again." });
+      }
+    }
+    return { results, photos_link: `${ctx.origin}/photos` };
+  },
+
+  async move_inbox_photos(ctx: Ctx, { photo_ids, target }: z.infer<typeof schemas.move>) {
+    let results;
+    try {
+      results = await moveInboxPhotos(ctx.db, ctx.member, photo_ids, toMoveTarget(target));
+    } catch (error) {
+      if (error instanceof HttpError) throw new ToolError(error.message);
+      throw error;
+    }
+    return results.map((r) => ({ photo_id: r.photo_id, moved: r.moved, ...(r.reason ? { reason: r.reason } : {}),
+      ...(r.warning ? { warning: r.warning } : {}),
+      ...(r.moved && r.post_id ? { link: `${ctx.origin}/blog/manage/${r.post_id}` } : {}),
+      ...(r.moved && r.entry_id ? { link: entryLink(ctx.origin, r.category_id!, r.item_id!, r.entry_id) } : {}),
+      ...(r.moved && r.item_id && !r.entry_id ? { link: itemLink(ctx.origin, r.category_id!, r.item_id) } : {}) }));
+  },
+
+  async delete_inbox_photos(ctx: Ctx, { photo_ids }: z.infer<typeof schemas.deletePhotos>) {
+    return { deleted: await deleteInboxPhotos(ctx.db, photo_ids) };
+  },
 };
 
 const read = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+const destructive = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
 const write = (idempotent: boolean) => ({ readOnlyHint: false, destructiveHint: false, idempotentHint: idempotent, openWorldHint: false });
 
 const definitions: { name: keyof typeof tools; title: string; description: string; input: z.ZodObject; annotations: object }[] = [
@@ -329,6 +483,21 @@ const definitions: { name: keyof typeof tools; title: string; description: strin
   { name: 'add_wishlist_item', title: 'Add to the wishlist', input: schemas.wishlist, annotations: write(false),
     description: 'Create a wishlist item in a category. Put why it was suggested and a source link in note; it becomes the '
       + 'first journal entry. Show the suggestions and get a go-ahead before adding.' },
+  { name: 'add_owned_item', title: 'Add an owned item', input: schemas.owned, annotations: write(false),
+    description: 'Record an item the owner has (owned, in service or loaned) with its field values by label, optional tags '
+      + 'and a first journal note. An unknown label returns the list of field labels and choices. Confirm the details first. '
+      + 'For the owner\'s own photos, send them photos_link, then file the photos with list_inbox_photos and move_inbox_photos.' },
+  { name: 'list_inbox_photos', title: 'List inbox photos', input: schemas.inbox, annotations: read,
+    description: 'Photos waiting in the signed-in member\'s private inbox, newest first, with small previews to tell them apart.' },
+  { name: 'import_photos_from_urls', title: 'Import photos from URLs', input: schemas.importUrls,
+    annotations: { ...write(false), openWorldHint: true },
+    description: 'Download up to 5 public https image URLs (eg: a dealer listing) into the inbox. JPEG, PNG, WebP, AVIF or GIF up to 20 MB. '
+      + 'Only for photos already online; photos attached in this chat can\'t be passed here, so send photos_link instead.' },
+  { name: 'move_inbox_photos', title: 'File inbox photos', input: schemas.move, annotations: write(false),
+    description: 'Move inbox photos to an item\'s photos, an existing journal entry, an item attachment, or (owner, one photo) a blog '
+      + 'post image. Say which photos go where and get a go-ahead first.' },
+  { name: 'delete_inbox_photos', title: 'Delete inbox photos', input: schemas.deletePhotos, annotations: destructive,
+    description: 'Permanently delete photos from the inbox. Only when the owner asks.' },
 ];
 
 function origin() {
@@ -343,10 +512,10 @@ export function registerZeitSafeTools(server: McpServer) {
         if (!auth) return { isError: true, content: [{ type: 'text' as const, text: 'Not signed in.' }] };
         const started = Date.now();
         try {
-          const run = tools[def.name] as (c: Ctx, a: Record<string, unknown>) => Promise<Snapshot>;
+          const run = tools[def.name] as (c: Ctx, a: Record<string, unknown>) => Promise<Snapshot | ToolContent>;
           const result = await run({ db: databaseForToken(auth.token), member: auth.extra.member, origin: origin() }, args);
           console.info(JSON.stringify({ mcp: def.name, user: auth.extra.userId, client: auth.clientId, ok: true, ms: Date.now() - started }));
-          return json(result);
+          return result instanceof ToolContent ? { content: result.content } : json(result);
         } catch (error) {
           const message = error instanceof ToolError ? error.message : 'Something went wrong. Try again.';
           if (!(error instanceof ToolError)) console.error(error);
@@ -369,4 +538,6 @@ export const toolNames = definitions.map((d) => d.name);
 export const instructions = 'Zeit Safe is a private watch and jewelry collection. Items live in categories; each item has a markdown journal. '
   + 'To file a recording: find the item with find_items (or search_collection for nicknames), confirm the match when there is more '
   + 'than one, draft the entry, then create_journal_entry with the recording as source. One entry per watch.'
-  + ' To suggest similar items, use collection_profile, then add_wishlist_item for the ones the owner picks.';
+  + ' To suggest similar items, use collection_profile, then add_wishlist_item for the ones the owner picks.'
+  + ' To record a watch the owner has, use add_owned_item. Photos attached in chat can\'t reach Zeit Safe: send the photos_link, '
+  + 'then use list_inbox_photos and move_inbox_photos; use import_photos_from_urls only for photos already online.';

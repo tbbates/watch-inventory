@@ -2,6 +2,7 @@ import { accuracyWarning, canEdit, dateLabel, displayFieldValue, dueText, signed
 import type { AccuracyCheck, Attachment, Category, RotationRow, CategoryField, DueRow, Entry, Item, ItemPhoto, ItemValue, Member, Post, Price, ServiceRecord, Tag, Valuation, ValueSummary } from './model.ts';
 import { providers } from './ai-providers.ts';
 import type { Provider } from './ai-providers.ts';
+import type { InboxPhoto } from './inbox.ts';
 import type { Suggestion } from './suggest.ts';
 import { Marked } from 'marked';
 
@@ -34,7 +35,7 @@ ${member ? '<form class="site-search" action="/search" role="search"><input type
 <div class="shell"><aside id="sidebar" class="sidebar"><nav aria-label="Main navigation">
 ${member ? '<a href="/">Collection</a><a href="/rotation">Rotation</a>' : ''}<a href="/blog">Blog</a>
 ${member?.role === 'owner' ? '<a href="/categories">Categories</a>' : ''}
-${member ? `<details class="settings"${settingsOpen ? ' open' : ''}><summary>Settings</summary><a href="/report">Insurance report</a><a href="/tags">Tags</a>
+${member ? `<details class="settings"${settingsOpen ? ' open' : ''}><summary>Settings</summary><a href="/photos">Photos</a><a href="/report">Insurance report</a><a href="/tags">Tags</a>
 ${member.role === 'owner' ? '<a href="/sharing">Sharing</a>' : ''}<a href="/mfa">Two-factor</a>
 <a href="/ai">AI provider</a>
 <form action="/auth/sign-out" method="post"><button>Sign out</button></form></details>` : '<a href="/sign-in">Sign in</a>'}
@@ -65,8 +66,10 @@ export function privacyPage(member?: Member | null) {
   <h2>Who can see it</h2>
   <ul><li>The collection owner sees everything.</li>
   <li>Invited members see only the categories they are given, as a viewer or an editor.</li>
-  <li>Apps the owner connects (eg: Claude through the Zeit Safe connector) can read the collection and add wishlist items,
-  journal entries, tags and links. They cannot delete anything.</li>
+  <li>Apps the owner connects (eg: Claude through the Zeit Safe connector) can read the collection, add items, wishlist items,
+  journal entries, tags, links and photos, and file photos from the member's inbox. When asked to list inbox photos they receive
+  small previews. They cannot delete anything except photos in the member's own inbox.</li>
+  <li>Photos in a member's inbox are visible only to that member until they move them.</li>
   <li>Blog posts are public once published.</li></ul>
   <h2>Services that handle it</h2>
   <ul><li><strong>Supabase</strong> stores the database and files and handles sign-in.</li>
@@ -366,6 +369,26 @@ function fieldInput(field: CategoryField, v?: ItemValue) {
     ${type === 'number' ? 'step="0.01" min="0" inputmode="decimal"' : ''} ${type === 'text' ? 'maxlength="10000"' : ''}${field.required ? ' required' : ''}></label>`;
 }
 
+export function inboxPage(photos: InboxPhoto[], items: { id: string; label: string }[], posts: { id: string; title: string }[] | null, message?: string) {
+  const figures = photos.map((p) => `<figure><label><input type="checkbox" name="photo" value="${p.id}">
+    <img src="/media/inbox/${p.id}?thumb" alt="${e(p.filename)}" loading="lazy"${p.thumb_path ? '' : ` data-make-thumb="${p.id}"`}></label>
+    <figcaption>${e(p.filename)}</figcaption></figure>`).join('');
+  const itemOptions = items.map((i) => `<option value="${i.id}">${e(i.label)}</option>`).join('');
+  const blogOptions = (posts ?? []).map((p) => `<option value="blog:${p.id}">Blog image: ${e(p.title)}</option>`).join('');
+  const move = photos.length ? `<form method="post" action="/photos/move" id="inbox-move">
+    <div class="detail-photos">${figures}</div>
+    <label>Item <select name="item"><option value="">Choose an item</option>${itemOptions}</select></label>
+    <label>Add as <select name="to"><option value="photos">Item photos</option><option value="journal">New journal entry</option>
+      <option value="attachment">Item attachment</option>${blogOptions}</select></label>
+    <label>Journal text <input name="note" maxlength="12000" placeholder="Optional, for a new journal entry"></label>
+    <button class="button">Move selected</button>
+    <button class="button secondary" name="action" value="delete" data-confirm="Delete the selected photos?">Delete selected</button></form>`
+    : '<p>No photos yet. Photos you add here stay private to you until you move them.</p>';
+  return `<div class="page-heading"><h1>Photos</h1></div>${message ? notice(message) : ''}
+  <p>Add photos here, then move them to a watch, a journal entry or an attachment. Only you can see them.</p>
+  ${photoUpload('/photos/upload', true)}${move}`;
+}
+
 export function itemForm(category: Category, fields: CategoryField[], current?: { item: Item; values: ItemValue[] }, message = '') {
   const item = current?.item;
   const byField = new Map((current?.values ?? []).map((v) => [v.field_id, v]));
@@ -380,7 +403,7 @@ export function itemForm(category: Category, fields: CategoryField[], current?: 
     </form>`;
 }
 
-function photoUpload(endpoint: string, multiple: boolean) {
+export function photoUpload(endpoint: string, multiple: boolean) {
   return `<form class="upload-form" data-upload="${endpoint}"${multiple ? ' data-thumbs' : ''}><label>${multiple ? 'Add photos' : 'Upload a blog image'}
     <input type="file" name="photos" accept="image/jpeg,image/png,image/webp,image/avif,image/gif" ${multiple ? 'multiple' : ''} required></label>
     ${multiple ? '<label class="button secondary">Take a photo<input type="file" name="camera" accept="image/*" capture="environment" class="visually-hidden"></label>' : ''}

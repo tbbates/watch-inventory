@@ -26,7 +26,8 @@ document.addEventListener('click', (event) => {
 document.addEventListener('submit', (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) return;
-  if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) {
+  const confirmText = event.submitter?.dataset.confirm || form.dataset.confirm;
+  if (confirmText && !window.confirm(confirmText)) {
     event.preventDefault();
     return;
   }
@@ -301,3 +302,55 @@ async function makeMissingThumbnails(button) {
     button.disabled = false;
   }
 }
+
+// Photos page: make thumbnails for photos that arrived without one (eg: shared from a phone).
+async function makeInboxThumbs() {
+  for (const img of document.querySelectorAll('img[data-make-thumb]')) {
+    try {
+      const original = await fetch('/media/inbox/' + img.dataset.makeThumb);
+      if (!original.ok) continue;
+      const thumb = await thumbPath('/photos/upload', await original.blob());
+      if (thumb) await uploadRequest('/photos/upload', { stage: 'thumb', id: img.dataset.makeThumb, thumb_path: thumb });
+    } catch {}
+  }
+}
+if (document.querySelector('img[data-make-thumb]')) void makeInboxThumbs();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+// Photos shared from Android wait in a cache until this page uploads them.
+// An entry is deleted only after its upload completes; failures stay for a later visit.
+let sharedBusy = false;
+async function uploadShared(form) {
+  if (sharedBusy) return;
+  sharedBusy = true;
+  const cache = await caches.open('shared-photos');
+  const keys = await cache.keys();
+  const status = form.querySelector('.upload-status');
+  const rejected = Number(new URLSearchParams(location.search).get('skipped')) || 0;
+  let saved = 0;
+  let waiting = 0;
+  for (const request of keys) {
+    const response = await cache.match(request);
+    if (!response) continue;
+    status.textContent = 'Saving shared photo ' + (saved + waiting + 1) + ' of ' + keys.length + '…';
+    try {
+      const blob = await response.blob();
+      const file = new File([blob], decodeURIComponent(response.headers.get('X-Filename') || 'photo'), { type: blob.type });
+      const path = await putFile('/photos/upload', file);
+      await uploadRequest('/photos/upload', { stage: 'complete', path, filename: file.name, thumb_path: await thumbPath('/photos/upload', file) });
+      await cache.delete(request);
+      saved++;
+    } catch {
+      waiting++;
+    }
+  }
+  const message = saved + ' shared photo(s) saved.'
+    + (waiting ? ' ' + waiting + ' waiting to retry; open Photos again later.' : '')
+    + (rejected ? ' ' + rejected + ' skipped (not an image or over 20 MB).' : '');
+  sharedBusy = false;
+  if (!waiting) window.location.replace('/photos?' + new URLSearchParams({ message }));
+  else status.textContent = message;
+}
+const sharedForm = document.querySelector('form[data-upload="/photos/upload"]');
+if (sharedForm && 'caches' in window && new URLSearchParams(location.search).has('shared')) void uploadShared(sharedForm);
