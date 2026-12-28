@@ -105,3 +105,29 @@ test('a repeated id is moved once, never filed twice', async () => {
   assert.equal(results.length, 1);
   assert.equal(calls.filter((c) => c === 'insert:attachments').length, 1);
 });
+
+test('Photos page says item, not watch: not every collection is watches', async () => {
+  const { inboxPage } = await import('../lib/views.ts');
+  const html = inboxPage([], [], null);
+  assert.ok(html.includes('move them to an item'));
+  assert.ok(!/watch/i.test(html));
+});
+
+test('photo from a URL form on the Photos page and item page', async () => {
+  const { inboxPage, photoFromUrl } = await import('../lib/views.ts');
+  const inbox = inboxPage([], [], null);
+  assert.ok(inbox.includes('action="/photos/url"') && inbox.includes('name="url"') && !inbox.includes('name="item"'));
+  const onItem = photoFromUrl('/c/a/b', item);
+  assert.ok(onItem.includes(`name="item" value="${item}"`) && onItem.includes('name="next" value="/c/a/b"'));
+});
+
+test('photo from a URL refuses private addresses before fetching', async () => {
+  const { photosPost } = await import('../lib/inbox.ts');
+  const form = new FormData();
+  form.set('url', 'https://127.0.0.1/x.jpg');
+  form.set('next', '/c/a/b');
+  const owner = { user_id: 'o', email: 'o', role: 'owner', access: {} } as any;
+  const res = await photosPost({} as any, owner, 'url', form);
+  assert.equal(res.status, 303);
+  assert.match(res.headers.get('location')!, /^\/c\/a\/b\?message=That\+address\+is\+not\+public/);
+});

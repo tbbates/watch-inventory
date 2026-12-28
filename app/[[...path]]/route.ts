@@ -6,6 +6,8 @@ import { blogGet, blogSave } from '../../lib/blog.ts';
 import { categoriesGet, categoriesPost } from '../../lib/categories.ts';
 import { categoryExport, categoryList, chooser, itemGet, itemPost } from '../../lib/collection.ts';
 import { assertOrigin, currentMember, database, html, HttpError, noCache, redirect, requireMember } from '../../lib/http.ts';
+import { mergeGet, mergePost } from '../../lib/merge.ts';
+import { webUpdatePhotosPost, webUpdatePost } from '../../lib/web-update.ts';
 import { iconGet, photoAction, photoGet, photosRemove, thumbnailsGet, upload } from '../../lib/media.ts';
 import { InputError, safeNext, uuid } from '../../lib/model.ts';
 import { sharingGet, sharingPost } from '../../lib/sharing.ts';
@@ -70,6 +72,7 @@ export async function GET(request: Request) {
       if (p2 === 'report' && !p3) return await reportGet(db, member, p1);
       if (uuid(p2) && p3 === 'report') return await reportGet(db, member, p1, p2);
       if (p2 === 'export' && !p3) return await categoryExport(db, member, p1, url.searchParams);
+      if (uuid(p2) && p3 === 'merge' && parts.length === 4) return await mergeGet(db, member, p1, p2, url);
       if (p2 === 'new' || (uuid(p2) && (!p3 || p3 === 'edit'))) return await itemGet(db, member, p1, p2, p3, url);
     }
     if (section === 'sharing' && !p1) return await sharingGet(db, member, request, url);
@@ -129,6 +132,9 @@ export async function POST(request: Request) {
       if (uuid(p2) && p3 === 'upload') return await upload(db, member, 'item', p2, form);
       if (uuid(p2) && p3 === 'photos' && p4 === 'remove') return await photosRemove(db, member, p1, p2, form);
       if (uuid(p2) && p3 === 'photos' && uuid(p4)) return await photoAction(db, member, p1, p2, p4, p5);
+      if (uuid(p2) && p3 === 'merge' && !p4) return await mergePost(db, member, p1, p2, form);
+      if (uuid(p2) && p3 === 'web-update' && !p4) return await webUpdatePost(db, member, p1, p2);
+      if (uuid(p2) && p3 === 'web-update' && p4 === 'photos' && !p5) return await webUpdatePhotosPost(db, member, p1, p2, form);
       if (uuid(p2) && p3 === 'journal' && uuid(p4)) return await itemPost(db, member, p1, p2, p3, form, request, p4);
       if (p2 === 'new' || uuid(p2)) return await itemPost(db, member, p1, p2, p3, form, request);
     }

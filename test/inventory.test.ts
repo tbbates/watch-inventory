@@ -804,3 +804,21 @@ test('collection insurance report lives under Settings', async () => {
   const ownerMember = { ...member, role: 'owner' } as typeof member;
   assert.doesNotMatch(categoryGrid(ownerMember, []), /Manage categories/);
 });
+
+test('tables sort by column: header buttons, raw sort keys on formatted cells', async () => {
+  const { itemList, itemDetail, categoryGrid } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'W', icon_path: null, icon_title: null, hide_name: false, position: 0 };
+  const item = { id: 'i', category_id: 'A', title: 'T', created_at: '' };
+  const values = [{ item_id: 'i', field_id: 'f4', value_number: '1000', value_currency: 'USD' }, { item_id: 'i', field_id: 'f5', value_date: '2026-03-04' }];
+  const list = itemList(member, cat, reportFields, [item], values as any, [], new URLSearchParams('view=table'), 1, 1, 24);
+  assert.match(list, /<th><button type="button" class="text-button" data-sort>Name<\/button><\/th>/);
+  assert.match(list, /<td data-sort="1000">USD\s1,000\.00<\/td>/);
+  assert.match(list, /<td data-sort="2026-03-04">Mar 4, 2026<\/td>/);
+  const detail = itemDetail(cat, [], item, [], [], [], [], member, '', [], [], [valuation('v1', '900', '2026-01-01')]);
+  assert.match(detail, /data-sort>As of<\/button>[\s\S]*<td data-sort="2026-01-01">Jan 1, 2026<\/td><td data-sort="900">/);
+  const accuracy = itemDetail({ ...cat, tracks_accuracy: true } as any, [], item, [], [], [], [], member, '', [], [], [], [], [], [{ id: 'c', item_id: 'i', checked_on: '2026-02-01', seconds_per_day: '-1.5', note: null, created_at: '' }]);
+  assert.match(accuracy, /data-sort>Rate<\/button>[\s\S]*<td data-sort="-1.5">/);
+  const summary = { rows: [{ currency: 'USD', value: 2500, cost: 2000, gain: 500 }], valued: 1, atCost: 0, missing: 0 };
+  const grid = categoryGrid(member, [cat], { byCategory: new Map([['A', summary]]), overall: summary } as any);
+  assert.match(grid, /data-sort>Current value<\/button>[\s\S]*<td data-sort="2500">/);
+});
