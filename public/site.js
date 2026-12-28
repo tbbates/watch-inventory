@@ -35,6 +35,10 @@ document.addEventListener('submit', (event) => {
     event.preventDefault();
     void uploadPhotos(form);
   }
+  if (form.dataset.restore !== undefined) {
+    event.preventDefault();
+    void restoreCollection(form);
+  }
 });
 
 // The camera input uploads as soon as a photo is taken.
@@ -45,10 +49,6 @@ document.addEventListener('change', (event) => {
 
 document.addEventListener('click', (event) => {
   if (event.target instanceof Element && event.target.closest('[data-thumbnails]')) void makeMissingThumbnails(event.target.closest('button'));
-  if (form.dataset.restore !== undefined) {
-    event.preventDefault();
-    void restoreCollection(form);
-  }
 });
 
 document.addEventListener('toggle', (event) => {
