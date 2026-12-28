@@ -165,8 +165,7 @@ export async function itemGet(db: Database, member: Member, categoryId: string, 
     if (id === 'new') return html(page(`Add to ${category.name}`, itemForm(category, fields), member));
     const item = await getItem(db, id, categoryId);
     const values = (ensure(await getValues(db, id)) ?? []) as ItemValue[];
-    const ask = askButtons(await assistantFor(db, member.user_id), itemUpdatePrompt(category.name, item, fields, values));
-    return html(page(`Edit ${item.title}`, itemForm(category, fields, { item, values }, '', url.searchParams.get('message')?.slice(0, 240), ask), member));
+    return html(page(`Edit ${item.title}`, itemForm(category, fields, { item, values }, '', url.searchParams.get('message')?.slice(0, 240)), member));
   }
   requireViewer(member, categoryId);
   const item = await getItem(db, id, categoryId);
@@ -182,9 +181,12 @@ export async function itemGet(db: Database, member: Member, categoryId: string, 
     itemWear(db, id),
     category.tracks_accuracy ? itemAccuracy(db, id) : Promise.resolve([]),
   ]);
-  return html(page(item.title, itemDetail(category, fields, item, ensure(values) as ItemValue[],
+  const itemValues = ensure(values) as ItemValue[];
+  const ask = canEdit(member, categoryId)
+    ? askButtons(await assistantFor(db, member.user_id), itemUpdatePrompt(category.name, item, fields, itemValues)) : '';
+  return html(page(item.title, itemDetail(category, fields, item, itemValues,
     ensure(photos) as ItemPhoto[], ensure(entries) as Entry[], ensure(attachments) as Attachment[], member,
-    url.searchParams.get('message')?.slice(0, 240), tags.get(id) ?? [], allTags, valuations, service, wear, accuracy), member));
+    url.searchParams.get('message')?.slice(0, 240), tags.get(id) ?? [], allTags, valuations, service, wear, accuracy, ask), member));
 }
 
 export async function itemPost(db: Database, member: Member, categoryId: string, id: string, action: string, form: FormData, request: Request, entryId?: string) {

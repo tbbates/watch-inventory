@@ -377,7 +377,7 @@ export function inboxPage(photos: InboxPhoto[], items: { id: string; label: stri
   ${photoUpload('/photos/upload', true)}${photoFromUrl('/photos')}${move}`;
 }
 
-export function itemForm(category: Category, fields: CategoryField[], current?: { item: Item; values: ItemValue[] }, message = '', note = '', ask = '') {
+export function itemForm(category: Category, fields: CategoryField[], current?: { item: Item; values: ItemValue[] }, message = '', note = '') {
   const item = current?.item;
   const byField = new Map((current?.values ?? []).map((v) => [v.field_id, v]));
   const action = item?.id ? `/c/${category.id}/${item.id}/edit` : `/c/${category.id}/new`;
@@ -388,9 +388,7 @@ export function itemForm(category: Category, fields: CategoryField[], current?: 
       <label>Name<input name="title" value="${e(item?.title ?? '')}" maxlength="160" required></label>
       ${fields.map((f) => fieldInput(f, byField.get(f.id))).join('')}
       <div class="span-all"><button class="button">Save item</button></div>
-    </form>${item?.id && ask ? `
-    <section class="section"><h2>Update from the web</h2>
-      <p>Ask your assistant to fill blank details and find photos. Details already set are kept.</p>${ask}</section>` : ''}`;
+    </form>`;
 }
 
 export function photoUpload(endpoint: string, multiple: boolean) {
@@ -614,7 +612,7 @@ export function rotationPage(rows: RotationRow[], categories: Category[], select
     : '<p class="muted">No owned items to rotate.</p>'}`;
 }
 
-export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], attachments: Attachment[], member: Member, message = '', tags: Tag[] = [], allTags: Tag[] = [], valuations: Valuation[] = [], service: ServiceRecord[] = [], wear: string[] = [], accuracy: AccuracyCheck[] = []) {
+export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], attachments: Attachment[], member: Member, message = '', tags: Tag[] = [], allTags: Tag[] = [], valuations: Valuation[] = [], service: ServiceRecord[] = [], wear: string[] = [], accuracy: AccuracyCheck[] = [], ask = '') {
   const byField = new Map(values.map((v) => [v.field_id, v]));
   const editable = canEdit(member, category.id);
   const specs = fields.map((f) => [f.label, displayFieldValue(f, byField.get(f.id))] as const).filter(([, val]) => val !== '');
@@ -632,6 +630,8 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
         <a class="button secondary" href="/c/${category.id}/${item.id}/report">Insurance report</a></p>
       ${specs.length ? `<h2>Details</h2><dl class="specs">${specs.map(([k, val]) => `<div><dt>${e(k)}</dt><dd>${e(val)}</dd></div>`).join('')}</dl>` : ''}
       ${tagsSection(`/c/${category.id}/${item.id}/tags`, tags, allTags, editable)}
+      ${ask ? `<section class="section"><h2>Update from the web</h2>
+        <p>Ask your assistant to fill blank details and find photos. Details already set are kept.</p>${ask}</section>` : ''}
     </div>
   </div>${statusSection(`/c/${category.id}/${item.id}/status`, item, editable)}
   ${valueSection(`/c/${category.id}/${item.id}/valuations`, valuations, purchasePrices(fields, values.map((v) => ({ ...v, item_id: item.id }))).get(item.id), editable)}
