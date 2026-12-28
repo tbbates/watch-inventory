@@ -164,7 +164,7 @@ export async function itemGet(db: Database, member: Member, categoryId: string, 
     if (id === 'new') return html(page(`Add to ${category.name}`, itemForm(category, fields), member));
     const item = await getItem(db, id, categoryId);
     const values = (ensure(await getValues(db, id)) ?? []) as ItemValue[];
-    return html(page(`Edit ${item.title}`, itemForm(category, fields, { item, values }), member));
+    return html(page(`Edit ${item.title}`, itemForm(category, fields, { item, values }, '', url.searchParams.get('message')?.slice(0, 240)), member));
   }
   requireViewer(member, categoryId);
   const item = await getItem(db, id, categoryId);
