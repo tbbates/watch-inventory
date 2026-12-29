@@ -272,3 +272,20 @@ test('fill schema limits entries', async () => {
   assert.equal(schemas.fill.safeParse({ item_id: ID, fields: Array(51).fill({ field: 'a', value: 'b' }) }).success, false);
   assert.ok(toolNames.includes('fill_item_fields'));
 });
+
+test('add_item_part: viewer refused; editor links and gets the setup link', async () => {
+  const { tools, schemas, toolNames } = await import('../lib/mcp/tools.ts');
+  const row = { data: { id: ID, title: 'Setup', category_id: ID, categories: { name: 'Setups' } } };
+  const viewer = { user_id: 'v', email: 'v@x.test', role: 'member', access: { [ID]: 'viewer' } };
+  const calls: string[] = [];
+  await assert.rejects(tools.add_item_part({ db: fakeDb({ items: row }, calls), member: viewer, origin: 'https://zs.test' } as never,
+    { setup_id: ID, part_id: ID }), /read-only/);
+  assert.ok(!calls.includes('item_parts'));
+
+  const dup = { error: { code: '23505', message: 'duplicate' } };
+  const out = await tools.add_item_part({ db: fakeDb({ items: row, item_parts: dup }), member: owner, origin: 'https://zs.test' } as never,
+    { setup_id: ID, part_id: ID }) as Record<string, unknown>;
+  assert.deepEqual(out, { setup: 'Setup', part: 'Setup', link: `https://zs.test/c/${ID}/${ID}#parts` });
+  assert.equal(schemas.part.safeParse({ setup_id: ID, part_id: 'x' }).success, false);
+  assert.ok(toolNames.includes('add_item_part'));
+});

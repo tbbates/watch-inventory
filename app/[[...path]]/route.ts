@@ -14,6 +14,7 @@ import { consentGet, consentPost } from '../../lib/oauth.ts';
 import { reportGet } from '../../lib/report.ts';
 import { searchGet } from '../../lib/search.ts';
 import { itemTagPost, tagsGet, tagsPost } from '../../lib/tags.ts';
+import { itemPartPost } from '../../lib/parts.ts';
 import { itemValuationPost } from '../../lib/valuations.ts';
 import { itemServicePost } from '../../lib/service.ts';
 import { photosGet, photosPost } from '../../lib/inbox.ts';
@@ -126,6 +127,7 @@ export async function POST(request: Request) {
       if (uuid(p2) && p3 === 'service') return await itemServicePost(db, member, p1, p2, p4 ?? '', p5 ?? '', form);
       if (uuid(p2) && p3 === 'valuations') return await itemValuationPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form);
       if (uuid(p2) && p3 === 'tags') return await itemTagPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form);
+      if (uuid(p2) && p3 === 'parts') return await itemPartPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form);
       if (uuid(p2) && p3 === 'upload') return await upload(db, member, 'item', p2, form);
       if (uuid(p2) && p3 === 'photos' && p4 === 'remove') return await photosRemove(db, member, p1, p2, form);
       if (uuid(p2) && p3 === 'photos' && uuid(p4)) return await photoAction(db, member, p1, p2, p4, p5);

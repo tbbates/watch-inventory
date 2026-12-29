@@ -238,6 +238,33 @@ test('tags: chips escape, editors get add/remove, the list filters by tag', asyn
   assert.doesNotMatch(tagPage(member, tags[0], items, [], ''), /rename|merge|delete/);
 });
 
+test('parts: setup lists parts, parts link back, editors add and remove', async () => {
+  const { itemDetail } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'Setups', icon_path: null, icon_title: null, hide_name: false, position: 0 };
+  const item = { id: 'i', category_id: 'A', title: 'Sage 5wt', created_at: '' };
+  const rod = { id: 'r', title: '<b>Sage X</b>', category_id: 'R', category: 'Rods' };
+  const reel = { id: 'l', title: 'Hatch 5', category_id: 'L', category: 'Reels' };
+  const editor = { user_id: 'm', email: 'm', role: 'member', access: { A: 'editor' } } as any;
+  const edit = itemDetail(cat, [], item, [], [], [], [], editor, '', [], [], [], [], [], [], '',
+    { parts: [rod], usedIn: [], choices: [rod, reel] });
+  assert.match(edit, /<h2>Parts<\/h2>[\s\S]*href="\/c\/R\/r">&lt;b&gt;Sage X&lt;\/b&gt;/);
+  assert.match(edit, /action="\/c\/A\/i\/parts\/r\/remove"/);
+  assert.match(edit, /action="\/c\/A\/i\/parts"[\s\S]*<optgroup label="Reels"><option value="l">Hatch 5/);
+  assert.doesNotMatch(edit, /<option value="r">/);
+
+  const view = itemDetail(cat, [], item, [], [], [], [], member, '', [], [], [], [], [], [], '',
+    { parts: [], usedIn: [{ ...rod, title: 'Setup A' }], choices: [] });
+  assert.match(view, /<h2>Used in<\/h2>[\s\S]*href="\/c\/R\/r">Setup A/);
+  assert.doesNotMatch(view, /<h2>Parts<\/h2>|\/parts/);
+});
+
+test('partLinks drops hidden items and sorts by category, then title', async () => {
+  const { partLinks } = await import('../lib/parts.ts');
+  const row = (id: string, title: string, name: string) => ({ id, title, category_id: 'c', categories: { name } });
+  assert.deepEqual(partLinks([row('b', 'Zed', 'Reels'), null, row('c', 'Sage', 'Rods'), row('a', 'Abel', 'Reels')]).map((p) => p.id),
+    ['a', 'b', 'c']);
+});
+
 test('search page: groups by kind, links each hit, keeps only <mark> from snippets', async () => {
   const { searchPage, page } = await import('../lib/views.ts');
   const hit = { item_id: 'i', entry_id: null, tag_id: null, category_id: 'A', category_name: 'Watches', title: 'T&T', rank: 1 };

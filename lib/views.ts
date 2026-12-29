@@ -612,7 +612,7 @@ export function rotationPage(rows: RotationRow[], categories: Category[], select
     : '<p class="muted">No owned items to rotate.</p>'}`;
 }
 
-export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], attachments: Attachment[], member: Member, message = '', tags: Tag[] = [], allTags: Tag[] = [], valuations: Valuation[] = [], service: ServiceRecord[] = [], wear: string[] = [], accuracy: AccuracyCheck[] = [], ask = '') {
+export function itemDetail(category: Category, fields: CategoryField[], item: Item, values: ItemValue[], photos: ItemPhoto[], entries: Entry[], attachments: Attachment[], member: Member, message = '', tags: Tag[] = [], allTags: Tag[] = [], valuations: Valuation[] = [], service: ServiceRecord[] = [], wear: string[] = [], accuracy: AccuracyCheck[] = [], ask = '', parts: ItemParts = { parts: [], usedIn: [], choices: [] }) {
   const byField = new Map(values.map((v) => [v.field_id, v]));
   const editable = canEdit(member, category.id);
   const specs = fields.map((f) => [f.label, displayFieldValue(f, byField.get(f.id))] as const).filter(([, val]) => val !== '');
@@ -630,6 +630,7 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
         <a class="button secondary" href="/c/${category.id}/${item.id}/report">Insurance report</a></p>
       ${specs.length ? `<h2>Details</h2><dl class="specs">${specs.map(([k, val]) => `<div><dt>${e(k)}</dt><dd>${e(val)}</dd></div>`).join('')}</dl>` : ''}
       ${tagsSection(`/c/${category.id}/${item.id}/tags`, tags, allTags, editable)}
+      ${partsSection(`/c/${category.id}/${item.id}/parts`, parts, editable)}
       ${ask ? `<section class="section"><h2>Update from the web</h2>
         <p>Ask your assistant to fill blank details and find photos. Details already set are kept.</p>${ask}</section>` : ''}
     </div>
@@ -781,6 +782,25 @@ function tagChips(tags: Tag[] = []) {
 // Inside a card that is already a link, so plain labels.
 function tagLabels(tags: Tag[] = []) {
   return tags.length ? `<ul class="tags">${tags.map((t) => `<li>${e(t.name)}</li>`).join('')}</ul>` : '';
+}
+
+export type PartLink = { id: string; title: string; category_id: string; category: string };
+export type ItemParts = { parts: PartLink[]; usedIn: PartLink[]; choices: PartLink[] };
+
+const partLink = (p: PartLink) => `<a href="/c/${e(p.category_id)}/${e(p.id)}">${e(p.title)}</a> <span class="muted">${e(p.category)}</span>`;
+
+// Choices arrive sorted by category, then title.
+function partsSection(base: string, { parts, usedIn, choices }: ItemParts, editable: boolean) {
+  const linked = new Set(parts.map((p) => p.id));
+  const groups = Map.groupBy(choices.filter((c) => !linked.has(c.id)), (c) => c.category);
+  const list = parts.length ? `<ul class="admin-list">${parts.map((p) => `<li><span>${partLink(p)}</span>${editable
+    ? `<form method="post" action="${e(`${base}/${p.id}/remove`)}"><button class="text-button">Remove</button></form>` : ''}</li>`).join('')}</ul>` : '';
+  const add = editable && groups.size ? `<form method="post" action="${e(base)}" class="inline-actions">
+      <label>Add a part <select name="part" required><option value="">Choose an item</option>${[...groups].map(([name, items]) =>
+        `<optgroup label="${e(name)}">${items.map((i) => `<option value="${e(i.id)}">${e(i.title)}</option>`).join('')}</optgroup>`).join('')}</select></label>
+      <button class="button secondary">Add</button></form>` : '';
+  return `${list || add ? `<section id="parts"><h2>Parts</h2>${list}${add}</section>` : ''}
+    ${usedIn.length ? `<section><h2>Used in</h2><ul class="admin-list">${usedIn.map((s) => `<li><span>${partLink(s)}</span></li>`).join('')}</ul></section>` : ''}`;
 }
 
 function tagsSection(base: string, tags: Tag[], allTags: Tag[], editable: boolean) {
