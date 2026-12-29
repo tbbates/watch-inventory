@@ -5,6 +5,7 @@ import type { Assistant } from './assistants.ts';
 import type { InboxPhoto } from './inbox.ts';
 import type { MergeCounts } from './merge.ts';
 import { Marked } from 'marked';
+import { createHash } from 'node:crypto';
 
 type Authenticator = { id: string; friendly_name?: string; created_at: string };
 
@@ -17,6 +18,11 @@ const md = new Marked({ gfm: true, breaks: true, renderer: {
 
 export function markdown(source: string) {
   return md.parse(source, { async: false });
+}
+
+// Hash of the rendered content; site.js reloads when a fresh copy differs.
+export function liveStamp(content: string) {
+  return `<span hidden data-live="${createHash('sha256').update(content).digest('hex').slice(0, 16)}"></span>`;
 }
 
 export function page(title: string, content: string, member?: Member | null, settingsOpen = false) {
