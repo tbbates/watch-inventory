@@ -121,6 +121,14 @@ export function authPage(mode: string, message: string, email: string, next = ''
     ${mode === '/sign-in' ? '<p><a href="/forgot-password">Forgot password?</a></p>' : '<p><a href="/sign-in">Back to sign in</a></p>'}</section>`);
 }
 
+export function confirmPage(hash: string, type: string, recovery: boolean) {
+  const title = recovery ? 'Reset your password' : 'Confirm your email';
+  return page(title, `<section class="auth-panel"><h1>${title}</h1>
+    <form method="post" action="/auth/confirm" class="stack"><input type="hidden" name="token_hash" value="${e(hash)}">
+    <input type="hidden" name="type" value="${e(type)}"><input type="hidden" name="recovery" value="${recovery ? '1' : ''}">
+    <button class="button">Continue</button></form></section>`);
+}
+
 function option(label: string, key: string, selected: string) {
   return `<option value="${e(key)}"${key === selected ? ' selected' : ''}>${e(label)}</option>`;
 }
