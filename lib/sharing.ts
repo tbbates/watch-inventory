@@ -1,6 +1,8 @@
 import { ensure, homeUrl, html, HttpError, redirect, requireOwner } from './http.ts';
 import type { Database } from './http.ts';
-import { grantsFromForm, InputError, uuid, value } from './model.ts';
+import { smtpSender } from './mail.ts';
+import type { Mail, Send } from './mail.ts';
+import { escape as e, grantsFromForm, InputError, uuid, value } from './model.ts';
 import type { Category, CategoryRole, Member } from './model.ts';
 import { page, sharing } from './views.ts';
 import type { Person } from './views.ts';
@@ -8,6 +10,19 @@ import type { Person } from './views.ts';
 async function categoryIds(db: Database) {
   const categories = (ensure(await db.from('categories').select('*').order('position')) ?? []) as Category[];
   return categories;
+}
+
+const INVITE_FROM = 'Zeit Safe <safe@zeitsafe.com>';
+
+function inviteMail(from: string, to: string, link: string, categories: string[]): Mail {
+  const what = categories.join(', ');
+  return {
+    from: INVITE_FROM, to, subject: 'You are invited to a Zeit Safe collection',
+    text: `${from} invited you to their Zeit Safe collection (${what}).\n\n`
+      + `Sign up with this email address (${to}) here:\n${link}\n`,
+    html: `<p>${e(from)} invited you to their Zeit Safe collection (${e(what)}).</p>`
+      + `<p>Sign up with this email address (${e(to)}) here:<br><a href="${e(link)}">${e(link)}</a></p>`,
+  };
 }
 
 export async function sharingGet(db: Database, member: Member, request: Request, url: URL) {
@@ -41,7 +56,7 @@ export async function sharingGet(db: Database, member: Member, request: Request,
     url.searchParams.get('message')?.slice(0, 240) || ''), member, true));
 }
 
-export async function sharingPost(db: Database, member: Member, parts: string[], form: FormData) {
+export async function sharingPost(db: Database, member: Member, parts: string[], form: FormData, origin: string, send?: Send) {
   requireOwner(member);
   const [, mode, id, action] = parts;
   const categories = await categoryIds(db);
@@ -57,7 +72,15 @@ export async function sharingPost(db: Database, member: Member, parts: string[],
     ensure(await db.from('collection_invites').upsert({ email }));
     ensure(await db.from('invite_categories').delete().eq('email', email));
     ensure(await db.from('invite_categories').insert(grants.map((g) => ({ ...g, email }))));
-    return redirect('/sharing?message=Invitation+created.+Share+the+link+with+the+recipient.');
+    const names = categories.filter((c) => grants.some((g) => g.category_id === c.id)).map((c) => c.name);
+    let message = `Invitation emailed to ${email}.`;
+    try {
+      await (send ?? smtpSender())(inviteMail(member.email, email, `${origin}/accept-invite`, names));
+    } catch (error) {
+      console.error('Invite email failed', error);
+      message = 'Invitation created, but the email could not be sent. Share the link below with the recipient.';
+    }
+    return redirect(`/sharing?${new URLSearchParams({ message })}`);
   }
   if (mode === 'cancel') {
     const email = value(form, 'email', 254).toLowerCase();
