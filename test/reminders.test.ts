@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const row = (title: string, kind: string, due_on: string) =>
-  ({ item_id: `id-${title}`, category_id: 'A', title, category_name: 'Watches', kind, due_on });
+const row = (title: string, kind: string, due_on: string, owner_email = 'owner@example.test') =>
+  ({ item_id: `id-${title}`, category_id: 'A', title, category_name: 'Watches', kind, due_on, owner_email });
 
 // Just enough of the Supabase client for the reminder job.
 function fakeDb(due: unknown[], owner: string | null = 'owner@example.test') {
@@ -43,6 +43,17 @@ test('one email to the owner lists each due date, then logs them', async () => {
     { item_id: 'id-Sub <1>', kind: 'service', due_on: '2026-12-10' },
     { item_id: 'id-Tank', kind: 'warranty', due_on: '2027-01-20' },
   ]);
+});
+
+test('each owner gets one email with only their own dates', async () => {
+  const { sendReminders } = await import('../lib/reminders.ts');
+  const { db, logged } = fakeDb([row('Sub', 'service', '2026-12-10', 'ann@x.test'), row('Tank', 'warranty', '2027-01-20', 'bob@x.test')]);
+  const sent: { to: string; text: string }[] = [];
+  assert.deepEqual(await sendReminders(db, async (mail) => { sent.push(mail); }, options), { sent: 2 });
+  assert.deepEqual(sent.map((m) => m.to), ['ann@x.test', 'bob@x.test']);
+  assert.match(sent[0].text, /Sub/);
+  assert.doesNotMatch(sent[0].text, /Tank/);
+  assert.equal(logged.length, 2);
 });
 
 test('nothing due sends nothing; a failed send logs nothing', async () => {

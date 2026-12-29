@@ -1,7 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { mfaState } from './model.ts';
-import type { CategoryRole, Member } from './model.ts';
+import type { Access, CategoryRole, Member, Sharer } from './model.ts';
 
 export class HttpError extends Error {
   readonly status: number;
@@ -73,16 +73,34 @@ export async function currentMember(db: Database): Promise<Member | null> {
     .eq('user_id', user.id).maybeSingle();
   if (error) throw new HttpError(503, 'The collection is temporarily unavailable.');
   if (!data) return null;
-  const access: Record<string, CategoryRole> = {};
-  if (data.role !== 'owner') {
-    const grants = await db.from('member_categories').select('category_id,role').eq('user_id', user.id);
-    if (grants.error) throw new HttpError(503, 'The collection is temporarily unavailable.');
-    for (const g of grants.data ?? []) access[g.category_id] = g.role as CategoryRole;
-  }
+  const shared = await memberAccess(db, user.id);
+  if (!shared) throw new HttpError(503, 'The collection is temporarily unavailable.');
   const { data: aal } = await db.auth.mfa.getAuthenticatorAssuranceLevel();
   const hasAuthenticator = (user.factors ?? []).some((f) => f.status === 'verified');
   const role = data.role as Member['role'];
-  return { user_id: data.user_id, email: data.email, role, access, mfa: mfaState(role, hasAuthenticator, aal?.currentLevel) };
+  return { user_id: data.user_id, email: data.email, role, ...shared, mfa: mfaState(role, hasAuthenticator, aal?.currentLevel) };
+}
+
+// A member's categories: their own as 'owner', plus grants. Sharers are the
+// owners of categories shared with them, for the Shared with me menu.
+export async function memberAccess(db: Database, userId: string): Promise<{ access: Record<string, Access>; sharers: Sharer[] } | null> {
+  const [owned, grants] = await Promise.all([
+    db.from('categories').select('id').eq('owner_id', userId),
+    db.from('member_categories').select('category_id,role').eq('user_id', userId),
+  ]);
+  if (owned.error || grants.error) return null;
+  const access: Record<string, Access> = {};
+  for (const g of grants.data ?? []) access[g.category_id] = g.role as CategoryRole;
+  for (const c of owned.data ?? []) access[c.id] = 'owner';
+  const sharedIds = (grants.data ?? []).map((g) => g.category_id as string);
+  if (!sharedIds.length) return { access, sharers: [] };
+  const cats = await db.from('categories').select('owner_id').in('id', sharedIds);
+  if (cats.error) return null;
+  const ownerIds = [...new Set((cats.data ?? []).map((c) => c.owner_id as string))].filter((id) => id !== userId);
+  if (!ownerIds.length) return { access, sharers: [] };
+  const people = await db.from('members').select('user_id,email').in('user_id', ownerIds).order('email');
+  if (people.error) return null;
+  return { access, sharers: (people.data ?? []) as Sharer[] };
 }
 
 export async function requireMember(db: Database) {
@@ -92,8 +110,14 @@ export async function requireMember(db: Database) {
   return member;
 }
 
-export function requireOwner(member: Member) {
-  if (member.role !== 'owner') throw new HttpError(403, 'Only the owner can make that change.');
+// Site Owners run the blog and manage accounts.
+export function requireSiteOwner(member: Member) {
+  if (member.role !== 'owner') throw new HttpError(403, 'Only a site Owner can make that change.');
+}
+
+// Category settings, sharing and other owner-only changes to one category.
+export function requireCategoryOwner(member: Member, categoryId: string) {
+  if (member.access[categoryId] !== 'owner') throw new HttpError(403, 'Only the owner of this category can make that change.');
 }
 
 export function ensure<T>(result: { data: T; error: { message: string; code?: string } | null }): T {

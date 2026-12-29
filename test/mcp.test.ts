@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+// Test owner of every category.
+const allOwned = new Proxy({}, { get: () => 'owner' }) as any;
 
 test('write schemas: 12,000 characters, Plaud source shape, dates', async () => {
   const { schemas } = await import('../lib/mcp/tools.ts');
@@ -106,7 +108,7 @@ test('inbox tool schemas and move targets', async () => {
 });
 
 const ID = '10000000-0000-0000-0000-0000000000a1';
-const owner = { user_id: 'u', email: 'o@x.test', role: 'owner', access: {} };
+const owner = { user_id: 'u', email: 'o@x.test', role: 'owner', access: allOwned };
 
 // Chainable fake: every call returns itself, awaiting yields the table's result.
 function fakeDb(results: Record<string, { data?: unknown; error?: { code: string; message: string } | null }>, calls: string[] = []) {
@@ -193,7 +195,7 @@ test('merge_items maps labels to picks and calls merge_items', async () => {
   });
   const calls: unknown[] = [];
   const db = { from: chain, rpc: async (name: string, args: unknown) => { calls.push([name, args]); return { data: K, error: null }; } };
-  const owner = { user_id: 'o', email: 'o', role: 'owner', access: {} } as any;
+  const owner = { user_id: 'o', email: 'o', role: 'owner', access: allOwned } as any;
   const out = await tools.merge_items({ db: db as any, member: owner, origin: 'https://z.test' },
     { keep_item_id: K, drop_item_id: D, take_from_drop: ['dial color', 'title'] });
   assert.deepEqual(calls, [['merge_items', { p_keep: K, p_drop: D, p_picks: { title: 'drop', fields: { f1: 'drop' } } }]]);

@@ -1,7 +1,12 @@
 export type Role = 'owner' | 'member';
 // Per-category role. Auditor sees everything; viewer sees everything but money.
 export type CategoryRole = 'editor' | 'auditor' | 'viewer';
-export type Member = { user_id: string; email: string; role: Role; access: Record<string, CategoryRole>; mfa?: MfaState };
+// 'owner' marks categories in the member's own collection. Role is the site role.
+export type Access = CategoryRole | 'owner';
+export type Sharer = { user_id: string; email: string };
+export type Member = {
+  user_id: string; email: string; role: Role; access: Record<string, Access>; mfa?: MfaState; sharers?: Sharer[];
+};
 
 // 'challenge': has an authenticator but this session hasn't used it.
 // 'enroll': the owner has no authenticator yet and must add one.
@@ -53,7 +58,7 @@ export type ServiceRecord = {
   id: string; item_id: string; serviced_on: string; serviced_by: string | null; cost: string | number | null;
   currency: string | null; work_done: string; accuracy_spd: string | number | null; created_at: string;
 };
-export type Tag = { id: string; name: string };
+export type Tag = { id: string; name: string; owner_id?: string };
 
 // Insurance report: the fields an insurer asks for, by label, in this order.
 const reportKeys = ['Manufacturer', 'Model', 'Reference', 'Serial number', 'Purchase date', 'Purchase price', 'Current value'];
@@ -263,9 +268,9 @@ export function valuationFromForm(form: FormData, today = new Date().toISOString
   return { amount, currency, as_of, source: source as ValuationSource, note: value(form, 'note', 500) || null };
 }
 
-// Who may connect Claude (the MCP connector): the owner, or a member who can edit somewhere.
-export function canConnect(member: Member) {
-  return member.role === 'owner' || Object.values(member.access ?? {}).includes('editor');
+// Anyone may connect Claude (the MCP connector) to their own collection.
+export function canConnect(_member: Member) {
+  return true;
 }
 
 // A return path for after sign-in: same origin only, no scheme, no "//" or backslash.
@@ -311,11 +316,12 @@ export const canView = (member: Member, categoryId: string) =>
   canSeeMoney(member, categoryId) || member.access[categoryId] === 'viewer';
 // Money: purchase prices and valuations. The database enforces this too.
 export const canSeeMoney = (member: Member, categoryId: string) =>
-  member.role === 'owner' || member.access[categoryId] === 'editor' || member.access[categoryId] === 'auditor';
+  ['owner', 'editor', 'auditor'].includes(member.access[categoryId]);
 export const visibleFields = (member: Member, categoryId: string, fields: CategoryField[]) =>
   canSeeMoney(member, categoryId) ? fields : fields.filter((f) => f.field_type !== 'money');
 export const canEdit = (member: Member, categoryId: string) =>
-  member.role === 'owner' || member.access[categoryId] === 'editor';
+  member.access[categoryId] === 'owner' || member.access[categoryId] === 'editor';
+export const ownsCategory = (member: Member, categoryId: string) => member.access[categoryId] === 'owner';
 
 export const dateLabel = (date: string) => new Intl.DateTimeFormat('en-US', {
   dateStyle: 'medium', timeZone: 'UTC',

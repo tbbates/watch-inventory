@@ -1,5 +1,5 @@
 import { strToU8, Zip, ZipPassThrough } from 'fflate';
-import { ensure, html, HttpError, noCache, requireOwner } from './http.ts';
+import { ensure, html, HttpError, noCache } from './http.ts';
 import type { Database } from './http.ts';
 import type { Member } from './model.ts';
 import { page, restorePage } from './views.ts';
@@ -30,8 +30,8 @@ const tables: [string, string, string[]][] = [
   ['blog_posts', 'blog_posts', ['id']],
   ['members', 'members', ['user_id']],
   ['member_categories', 'member_categories', ['user_id', 'category_id']],
-  ['collection_invites', 'collection_invites', ['email']],
-  ['invite_categories', 'invite_categories', ['email', 'category_id']],
+  ['collection_invites', 'collection_invites', ['invited_by', 'email']],
+  ['invite_categories', 'invite_categories', ['invited_by', 'email', 'category_id']],
 ];
 
 const safePath = /^(?!.*\.\.)[a-z0-9][a-z0-9/._-]*$/i;
@@ -67,12 +67,41 @@ async function exportRows(db: Database, table: string, order: string[]) {
   }
 }
 
+// The member's own collection out of everything they can see: their categories
+// and all below them, their tags, grants and invites. The blog goes with site Owners.
+export function ownCollection(m: Manifest, member: Member): Manifest {
+  const rows = (key: string) => (m[key] ?? []) as Row[];
+  const cats = new Set(rows('categories').filter((r) => r.owner_id === member.user_id).map((r) => r.id));
+  const items = new Set(rows('items').filter((r) => cats.has(r.category_id)).map((r) => r.id));
+  const byCategory = (key: string) => rows(key).filter((r) => cats.has(r.category_id));
+  const byItem = (key: string) => rows(key).filter((r) => items.has(r.item_id));
+  const grants = byCategory('member_categories');
+  const people = new Set(grants.map((g) => g.user_id));
+  return {
+    ...m,
+    categories: rows('categories').filter((r) => cats.has(r.id)),
+    fields: byCategory('fields'), items: byCategory('items'),
+    values: byItem('values'), valuations: byItem('valuations'), service: byItem('service'),
+    wear: byItem('wear'), accuracy: byItem('accuracy'),
+    tags: rows('tags').filter((r) => r.owner_id === member.user_id),
+    item_tags: byItem('item_tags'),
+    item_parts: rows('item_parts').filter((r) => items.has(r.setup_id) && items.has(r.part_id)),
+    photos: byItem('photos'), journal: byItem('journal'), journal_sources: byItem('journal_sources'),
+    attachments: rows('attachments').filter((r) => cats.has(r.category_id) || items.has(r.item_id)),
+    blog_posts: member.role === 'owner' ? rows('blog_posts') : [],
+    members: rows('members').filter((r) => people.has(r.user_id)),
+    member_categories: grants,
+    collection_invites: rows('collection_invites').filter((r) => r.invited_by === member.user_id),
+    invite_categories: rows('invite_categories').filter((r) => r.invited_by === member.user_id && cats.has(r.category_id)),
+  };
+}
+
 // GET /export: inventory.json, every stored file, then storage.json with content types.
 export async function exportCollection(db: Database, member: Member) {
-  requireOwner(member);
-  const manifest: Manifest = { version: manifestVersion, exported_at: new Date().toISOString() };
+  const all: Manifest = { version: manifestVersion, exported_at: new Date().toISOString() };
   const rows = await Promise.all(tables.map(([, table, order]) => exportRows(db, table, order)));
-  tables.forEach(([key], i) => { manifest[key] = rows[i]; });
+  tables.forEach(([key], i) => { all[key] = rows[i]; });
+  const manifest = ownCollection(all, member);
   const objects = backupObjects(manifest);
   objects.forEach(objectEntry);
 
@@ -131,19 +160,17 @@ export async function exportCollection(db: Database, member: Member) {
 }
 
 export function restoreGet(member: Member) {
-  requireOwner(member);
   return html(page('Restore collection', restorePage(), member));
 }
 
 const restoreErrors: Record<string, [number, string]> = {
-  '42501': [403, 'Only the owner can restore the collection.'],
+  '42501': [403, 'Finish two-factor sign-in, then try again.'],
   '22023': [422, 'This backup version is not supported. Download a new backup and try again.'],
-  '55000': [409, 'The collection is not empty. Restore only works on an empty collection.'],
+  '55000': [409, 'Your collection is not empty. Restore only works on an empty collection.'],
 };
 
 // POST /restore/(check|apply|files), JSON bodies. Files go straight to storage on signed URLs.
-export async function restorePost(db: Database, member: Member, stage: string, request: Request) {
-  requireOwner(member);
+export async function restorePost(db: Database, _member: Member, stage: string, request: Request) {
   const body = await request.json().catch(() => null) as { manifest?: Manifest; objects?: StoredObject[] } | null;
   if (!body) throw new HttpError(422, 'The backup could not be read.');
 

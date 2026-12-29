@@ -1,4 +1,4 @@
-import { ensure, html, HttpError, redirect, requireOwner } from './http.ts';
+import { ensure, html, HttpError, redirect, requireSiteOwner } from './http.ts';
 import type { Database } from './http.ts';
 import { InputError, uuid, value } from './model.ts';
 import type { Category, Item, Member, Post } from './model.ts';
@@ -36,7 +36,7 @@ export async function blogGet(db: Database, member: Member | null, parts: string
   }
 
   if (!member) throw new HttpError(401, 'Sign in as the collection owner.');
-  requireOwner(member);
+  requireSiteOwner(member);
   if (!id) {
     const posts = ensure(await db.from('blog_posts').select('*').order('published_at', { ascending: false }));
     return html(page('Manage posts', blogAdmin(posts as Post[]), member));
@@ -54,7 +54,7 @@ export async function ownerPost(db: Database, id: string) {
 }
 
 export async function blogSave(db: Database, member: Member, id: string, action: string, form: FormData) {
-  requireOwner(member);
+  requireSiteOwner(member);
   const prior = id === 'new' ? null : await ownerPost(db, id);
   if (action === 'remove-image' && prior) {
     ensure(await db.from('blog_posts').update({ image_path: null }).eq('id', prior.id));

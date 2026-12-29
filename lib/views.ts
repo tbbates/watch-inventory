@@ -1,5 +1,5 @@
 import { accuracyWarning, canEdit, canSeeMoney, dateLabel, displayFieldValue, dueText, signedSeconds, todayAction, todayIn, usedWord, wearStats, escape as e, includedLabels, isImageName, money, showChoices, statusLabels, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
-import type { AccuracyCheck, Attachment, Category, RotationRow, CategoryField, DueRow, Entry, Item, ItemPhoto, ItemValue, Member, CategoryRole, Post, Price, ServiceRecord, Tag, Valuation, ValueSummary } from './model.ts';
+import type { AccuracyCheck, Attachment, Category, RotationRow, CategoryField, DueRow, Entry, Item, ItemPhoto, ItemValue, Member, CategoryRole, Post, Price, Role, ServiceRecord, Sharer, Tag, Valuation, ValueSummary } from './model.ts';
 import { assistantLink, assistants } from './assistants.ts';
 import type { Assistant } from './assistants.ts';
 import type { InboxPhoto } from './inbox.ts';
@@ -40,9 +40,12 @@ export function page(title: string, content: string, member?: Member | null, set
 ${member ? '<form class="site-search" action="/search" role="search"><input type="search" name="q" aria-label="Search the collection" placeholder="Search" maxlength="200"></form>' : ''}</header>
 <div class="shell"><aside id="sidebar" class="sidebar"><nav aria-label="Main navigation">
 ${member ? '<a href="/">Collection</a><a href="/rotation">Rotation</a>' : ''}<a href="/blog">Blog</a>
-${member?.role === 'owner' ? '<a href="/categories">Categories</a>' : ''}
+${member ? '<a href="/categories">Categories</a>' : ''}
+${member?.sharers?.length ? `<details class="shared"><summary>Shared with me</summary>${member.sharers
+  .map((s) => `<a href="/shared/${e(s.user_id)}">${e(s.email)}</a>`).join('')}</details>` : ''}
+${member?.role === 'owner' ? '<a href="/accounts">Accounts</a>' : ''}
 ${member ? `<details class="settings"${settingsOpen ? ' open' : ''}><summary>Settings</summary><a href="/photos">Photos</a><a href="/report">Insurance report</a><a href="/tags">Tags</a>
-${member.role === 'owner' ? '<a href="/sharing">Sharing</a>' : ''}<a href="/mfa">Two-factor</a>
+<a href="/sharing">Sharing</a><a href="/mfa">Two-factor</a>
 <a href="/assistant">Assistant</a>
 <form action="/auth/sign-out" method="post"><button>Sign out</button></form></details>` : '<a href="/sign-in">Sign in</a>'}
 </nav></aside><main id="main" class="container">${content}<footer class="site-footer"><a href="/privacy">Privacy</a></footer></main></div></body></html>`;
@@ -194,15 +197,16 @@ function dueSection(rows: DueRow[], alerts: AccuracyAlert[] = []) {
     <span class="overdue">Running ${e(signedSeconds(a.average))} over the last 3 checks</span></li>`).join('')}</ul></section>`;
 }
 
-export function categoryGrid(member: Member, categories: Category[], totals?: CollectionTotals, due: DueRow[] = [], alerts: AccuracyAlert[] = []) {
-  return `<div class="page-heading"><h1>My Collection</h1></div>
+export function categoryGrid(member: Member, categories: Category[], totals?: CollectionTotals, due: DueRow[] = [], alerts: AccuracyAlert[] = [],
+  sharer?: Sharer) {
+  return `<div class="page-heading"><h1>${sharer ? `Shared by ${e(sharer.email)}` : 'My Collection'}</h1></div>
   ${categories.length ? `<div class="category-grid">${categories.map((c) => {
     const iconOnly = c.hide_name && c.icon_path;
     return `<a class="category-card" href="/c/${c.id}"${iconOnly ? ` aria-label="${e(c.name)}"` : ''}>
     ${c.icon_path ? `<div class="category-icon"><img src="/icon/${c.id}" alt="${e(c.icon_title || (iconOnly ? c.name : ''))}"${c.icon_title ? ` title="${e(c.icon_title)}"` : ''} loading="lazy"></div>` : ''}
     ${iconOnly ? '' : `<h2>${e(c.name)}</h2>`}</a>`;
   }).join('')}</div>` :
-    `<div class="empty"><h2>No categories yet</h2>${member.role === 'owner' ? '<a class="button" href="/categories/new">Add a category</a>' : ''}</div>`}
+    `<div class="empty"><h2>No categories yet</h2>${sharer ? '' : '<a class="button" href="/categories/new">Add a category</a>'}</div>`}
   ${dueSection(due, alerts)}${valueTable(categories, totals)}`;
 }
 
@@ -689,6 +693,21 @@ export function sharing(member: Member, people: Person[], invites: Person[], cat
       <button class="text-button">Cancel invitation</button></form></li>`).join('')}</ul></section>` : ''}`;
 }
 
+export type Account = { user_id: string; email: string; role: Role; disabled: boolean; last_sign_in_at: string | null };
+
+// Site Owners manage accounts here. Collections and items stay private.
+export function accountsPage(member: Member, accounts: Account[], message: string) {
+  const action = (a: Account, name: string, label: string, confirm = '') =>
+    `<form method="post" action="/accounts/${e(a.user_id)}/${name}"${confirm ? ` data-confirm="${e(confirm)}"` : ''}><button class="text-button${name === 'remove' ? ' danger' : ''}">${label}</button></form>`;
+  return `<div class="page-heading"><h1>Accounts</h1></div>${notice(message)}
+  <ul class="admin-list">${accounts.map((a) => `<li><span>${e(a.email)}</span>
+    <span class="muted">${a.role === 'owner' ? 'Owner' : 'Member'}${a.disabled ? ', Disabled' : ''}${a.last_sign_in_at ? `, last sign-in ${e(dateLabel(a.last_sign_in_at))}` : ''}</span>
+    ${a.user_id === member.user_id ? '<span>You</span>' : `<div class="inline-actions">
+      ${a.disabled ? action(a, 'enable', 'Enable') : action(a, 'disable', 'Disable')}
+      ${a.role === 'owner' ? action(a, 'member', 'Make member') : action(a, 'owner', 'Make Owner', 'Make this account a site Owner? Owners manage every account and the blog.')}
+      ${action(a, 'remove', 'Remove', 'Remove this account and its whole collection? This cannot be undone.')}</div>`}</li>`).join('')}</ul>`;
+}
+
 // ---- Blog ----
 
 export function blogIndex(posts: Post[], member: Member | null) {
@@ -837,7 +856,7 @@ export function tagIndex(tags: (Tag & { count: number })[]) {
 }
 
 export function tagPage(member: Member, tag: Tag, items: { id: string; title: string; category_id: string; category: string }[], others: Tag[], message: string) {
-  const owner = member.role === 'owner';
+  const owner = tag.owner_id === member.user_id;
   return `<p><a href="/tags">All tags</a></p><div class="page-heading"><h1>${e(tag.name)}</h1></div>${notice(message)}
   ${items.length ? `<ul class="admin-list">${items.map((i) => `<li><a href="/c/${e(i.category_id)}/${e(i.id)}">${e(i.title)}</a>
     <span class="muted">${e(i.category)}</span></li>`).join('')}</ul>` : '<p class="muted">No items you can see carry this tag.</p>'}

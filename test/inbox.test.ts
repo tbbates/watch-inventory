@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+// Test owner of every category.
+const allOwned = new Proxy({}, { get: () => 'owner' }) as any;
 
 const item = '10000000-0000-0000-0000-0000000000a1';
 const src = '00000000-0000-0000-0000-000000000002/a0000000-0000-0000-0000-0000000000a1.webp';
@@ -73,7 +75,7 @@ function fakeDb(fail: 'row' | 'storage') {
 }
 
 const photo = { id, user_id: 'u', path: src, filename: 'dial.webp', thumb_path: null, size: 10, created_at: '2026-12-28T00:00:00Z' };
-const member = { role: 'owner' } as never;
+const member = { role: 'owner', access: allOwned } as never;
 
 for (const fail of ['row', 'storage'] as const) {
   test(`move counts as moved when inbox cleanup fails (${fail})`, async () => {
@@ -126,7 +128,7 @@ test('photo from a URL refuses private addresses before fetching', async () => {
   const form = new FormData();
   form.set('url', 'https://127.0.0.1/x.jpg');
   form.set('next', '/c/a/b');
-  const owner = { user_id: 'o', email: 'o', role: 'owner', access: {} } as any;
+  const owner = { user_id: 'o', email: 'o', role: 'owner', access: allOwned } as any;
   const res = await photosPost({} as any, owner, 'url', form);
   assert.equal(res.status, 303);
   assert.match(res.headers.get('location')!, /^\/c\/a\/b\?message=That\+address\+is\+not\+public/);

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Mail } from '../lib/mail.ts';
+// Test owner of every category.
+const allOwned = new Proxy({}, { get: () => 'owner' }) as any;
 
 // Chainable fake: every call returns itself, awaiting yields the table's result.
 function fakeDb(results: Record<string, { data?: unknown }>, rpcs: unknown[] = []) {
@@ -15,7 +17,7 @@ function fakeDb(results: Record<string, { data?: unknown }>, rpcs: unknown[] = [
   } as never;
 }
 
-const owner = { user_id: 'o', email: 'owner@example.test', role: 'owner', access: {} } as never;
+const owner = { user_id: 'o', email: 'owner@example.test', role: 'owner', access: allOwned } as never;
 const cats = { data: [{ id: 'A', name: 'Watches <1>' }, { id: 'B', name: 'Rings' }] };
 const db = fakeDb({ categories: cats, share_categories: { data: 'invited' } });
 const inviteForm = () => { const f = new FormData(); f.set('email', 'New@Example.test'); f.set('role_A', 'viewer'); return f; };

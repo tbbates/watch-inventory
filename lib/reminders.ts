@@ -6,29 +6,34 @@ import { dueText, escape as e } from './model.ts';
 import { smtpSender } from './mail.ts';
 import type { Send } from './mail.ts';
 
-type Due = { item_id: string; category_id: string; title: string; category_name: string; kind: 'service' | 'warranty'; due_on: string };
+type Due = {
+  item_id: string; category_id: string; title: string; category_name: string; kind: 'service' | 'warranty'; due_on: string; owner_email: string;
+};
 
-// Email the owner every service or warranty date within 30 days either side
-// that hasn't been sent yet, then log them so each date goes out once.
+// Email each owner every service or warranty date in their collection within
+// 30 days either side that hasn't been sent yet, then log them so each date
+// goes out once. One owner's failed send stops before anything is logged.
 export async function sendReminders(db: Database, send: Send, { today, origin }: { today: string; origin: string }) {
   const due = (ensure(await db.rpc('due_reminders', { p_today: today, p_days: 30 })) ?? []) as Due[];
   if (!due.length) return { sent: 0 };
-  const owner = ensure(await db.from('members').select('email').eq('role', 'owner').maybeSingle()) as { email: string } | null;
-  if (!owner?.email) throw new Error('No owner email for reminders.');
-  const entries = due.map((d) => {
-    const what = dueText(d.kind, d.due_on, d.due_on < today);
-    return { d, what: what[0].toLowerCase() + what.slice(1), link: `${origin}/c/${d.category_id}/${d.item_id}#service` };
-  });
-  const count = `${due.length} ${due.length === 1 ? 'date' : 'dates'}`;
-  await send({
-    to: owner.email,
-    subject: `Zeit Safe: ${count} coming up`,
-    text: `These service and warranty dates are coming up or have passed:\n\n${entries
-      .map(({ d, what, link }) => `${d.title}: ${what}\n${link}`).join('\n\n')}\n\nEach date is emailed once.\n`,
-    html: `<p>These service and warranty dates are coming up or have passed:</p><ul>${entries
-      .map(({ d, what, link }) => `<li><a href="${e(link)}">${e(d.title)}</a> (${e(d.category_name)}): ${e(what)}</li>`).join('')}</ul>
-      <p>Each date is emailed once.</p>`,
-  });
+  const byOwner = new Map<string, Due[]>();
+  for (const d of due) byOwner.set(d.owner_email, [...(byOwner.get(d.owner_email) ?? []), d]);
+  for (const [to, rows] of byOwner) {
+    const entries = rows.map((d) => {
+      const what = dueText(d.kind, d.due_on, d.due_on < today);
+      return { d, what: what[0].toLowerCase() + what.slice(1), link: `${origin}/c/${d.category_id}/${d.item_id}#service` };
+    });
+    const count = `${rows.length} ${rows.length === 1 ? 'date' : 'dates'}`;
+    await send({
+      to,
+      subject: `Zeit Safe: ${count} coming up`,
+      text: `These service and warranty dates are coming up or have passed:\n\n${entries
+        .map(({ d, what, link }) => `${d.title}: ${what}\n${link}`).join('\n\n')}\n\nEach date is emailed once.\n`,
+      html: `<p>These service and warranty dates are coming up or have passed:</p><ul>${entries
+        .map(({ d, what, link }) => `<li><a href="${e(link)}">${e(d.title)}</a> (${e(d.category_name)}): ${e(what)}</li>`).join('')}</ul>
+        <p>Each date is emailed once.</p>`,
+    });
+  }
   ensure(await db.from('reminder_log').upsert(due.map((d) => ({ item_id: d.item_id, kind: d.kind, due_on: d.due_on })),
     { onConflict: 'item_id,kind,due_on', ignoreDuplicates: true }));
   return { sent: due.length };

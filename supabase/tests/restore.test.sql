@@ -135,8 +135,8 @@ grant select on expected, backup to authenticated;
 
 set local role authenticated;
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000002', 'member@example.test');
-select pg_temp.fails('select public.restore_collection((select manifest from backup), false)', '42501',
-  'a member cannot restore');
+select pg_temp.fails('select public.restore_collection((select manifest from backup), false)', '23505',
+  'a member cannot restore over another collection');
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test');
 select pg_temp.fails('select public.restore_collection((select manifest from backup), false)', '55000',
   'restore refuses a non-empty collection');

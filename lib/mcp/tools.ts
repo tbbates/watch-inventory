@@ -276,7 +276,7 @@ async function summaryFields(db: Database, itemIds: string[]) {
 export const tools = {
   async list_categories(ctx: Ctx) {
     const rows = (check(await ctx.db.from('categories').select('id, name').order('position'), 'list categories') ?? []) as { id: string; name: string }[];
-    return rows.map((c) => ({ id: c.id, name: c.name, role: ctx.member.role === 'owner' ? 'owner' : ctx.member.access[c.id] ?? 'viewer' }));
+    return rows.map((c) => ({ id: c.id, name: c.name, role: ctx.member.access[c.id] ?? 'viewer' }));
   },
 
   async list_tags(ctx: Ctx, { category_id }: z.infer<typeof schemas.tagsList>) {

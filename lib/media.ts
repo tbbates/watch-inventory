@@ -1,8 +1,8 @@
 import { ownerPost, publicPost } from './blog.ts';
 import { requireEditor } from './collection.ts';
-import { ensure, HttpError, noCache, redirect, requireOwner } from './http.ts';
+import { ensure, HttpError, noCache, redirect, requireCategoryOwner, requireSiteOwner } from './http.ts';
 import type { Database } from './http.ts';
-import { InputError, photoPaths, uuid, value } from './model.ts';
+import { canEdit, InputError, photoPaths, uuid, value } from './model.ts';
 import type { ItemPhoto, Member } from './model.ts';
 
 type UploadKind = 'item' | 'blog' | 'category-icon';
@@ -24,7 +24,8 @@ async function itemCategory(db: Database, id: string) {
 
 export async function upload(db: Database, member: Member, kind: UploadKind, id: string, form: FormData) {
   if (kind === 'item') requireEditor(member, await itemCategory(db, id));
-  else requireOwner(member);
+  else if (kind === 'category-icon') requireCategoryOwner(member, id);
+  else requireSiteOwner(member);
   const post = kind === 'blog' ? await ownerPost(db, id) : null;
   const priorIcon = kind === 'category-icon'
     ? (ensure(await db.from('categories').select('icon_path').eq('id', id).maybeSingle()) as { icon_path: string | null } | null)?.icon_path
@@ -159,13 +160,12 @@ export async function iconGet(db: Database, member: Member | null, categoryId: s
   return imageResponse(image);
 }
 
-// GET /thumbnails: owner-only list of photos still without a thumbnail, for the
-// browser to make and upload. Press again for the next batch.
+// GET /thumbnails: photos the member can edit that still have no thumbnail, for
+// the browser to make and upload. Press again for the next batch.
 export async function thumbnailsGet(db: Database, member: Member) {
-  requireOwner(member);
   const rows = (ensure(await db.from('item_photos').select('id, item_id, path, filename, items!inner(category_id)')
     .is('thumb_path', null).order('created_at').limit(500)) ?? []) as unknown as
     { id: string; item_id: string; path: string; filename: string; items: { category_id: string } }[];
-  return Response.json(rows.map((r) => ({ id: r.id, path: r.path, filename: r.filename,
+  return Response.json(rows.filter((r) => canEdit(member, r.items.category_id)).map((r) => ({ id: r.id, path: r.path, filename: r.filename,
     upload: `/c/${r.items.category_id}/${r.item_id}/upload` })), { headers: noCache });
 }

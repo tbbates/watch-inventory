@@ -329,9 +329,9 @@ grant execute on function watch_inventory_private.session_ok(), watch_inventory_
   watch_inventory_private.owns_category(uuid), watch_inventory_private.category_owner(uuid),
   watch_inventory_private.tag_owner(uuid), public.share_categories(text, jsonb) to authenticated;
 
--- 7. Restore fills the new owner columns with the restoring account and
--- replaces only its own categories and tags. Still a site Owner action, on an
--- empty site, until restore is reworked per collection.
+-- 7. Restore replaces the caller's own collection, which must be empty. Owner
+-- columns are filled with the caller, so older backups restore too. Only site
+-- Owners restore blog posts.
 create or replace function public.restore_collection(manifest jsonb, apply boolean DEFAULT false)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -349,16 +349,20 @@ begin
   if (select auth.jwt() ->> 'client_id') is not null then
     raise exception 'Not available to connected apps.' using errcode = '42501';
   end if;
-  if not watch_inventory_private.is_site_owner() then
-    raise exception 'Only the owner can restore the collection.' using errcode = '42501';
+  if (select auth.uid()) is null or not watch_inventory_private.session_ok() then
+    raise exception 'Finish two-factor sign-in, then try again.' using errcode = '42501';
   end if;
   if manifest ->> 'version' is distinct from '2' then
     raise exception 'This backup version is not supported.' using errcode = '22023';
   end if;
-  -- Categories with no items (eg: the seeded ones) are replaced; anything else refuses.
-  if exists (select 1 from public.items) or exists (select 1 from public.blog_posts)
-    or exists (select 1 from public.attachments) or exists (select 1 from public.collection_invites)
-    or exists (select 1 from public.member_categories) then
+  -- Your categories with no items are replaced; anything else refuses.
+  if exists (select 1 from public.items i join public.categories c on c.id = i.category_id where c.owner_id = (select auth.uid()))
+    or exists (select 1 from public.attachments a join public.categories c on c.id = a.category_id where c.owner_id = (select auth.uid()))
+    or exists (select 1 from public.collection_invites where invited_by = (select auth.uid()))
+    or exists (select 1 from public.member_categories mc join public.categories c on c.id = mc.category_id
+      where c.owner_id = (select auth.uid()))
+    or (watch_inventory_private.is_site_owner() and exists (select 1 from public.blog_posts)
+      and jsonb_array_length(coalesce(manifest -> 'blog_posts', '[]')) > 0) then
     raise exception 'The collection is not empty.' using errcode = '55000';
   end if;
   select coalesce(array_agg(name order by position, name), '{}') into removed from public.categories
@@ -389,7 +393,9 @@ begin
     insert into public.journal_entries select * from jsonb_populate_recordset(null::public.journal_entries, manifest -> 'journal');
     insert into public.journal_sources select * from jsonb_populate_recordset(null::public.journal_sources, manifest -> 'journal_sources');
     insert into public.attachments select * from jsonb_populate_recordset(null::public.attachments, manifest -> 'attachments');
-    insert into public.blog_posts select * from jsonb_populate_recordset(null::public.blog_posts, manifest -> 'blog_posts');
+    if watch_inventory_private.is_site_owner() then
+      insert into public.blog_posts select * from jsonb_populate_recordset(null::public.blog_posts, manifest -> 'blog_posts');
+    end if;
     insert into public.collection_invites
       select * from jsonb_populate_recordset(null::public.collection_invites,
         (select coalesce(jsonb_agg(r || jsonb_build_object('invited_by', auth.uid())), '[]')
@@ -450,6 +456,128 @@ begin
   return result;
 end;
 $function$;
+
+-- 8. Reminders go to each item's owner.
+drop function public.due_reminders(date, integer);
+create function public.due_reminders(p_today date default current_date, p_days integer default 30)
+returns table (item_id uuid, category_id uuid, title text, category_name text, kind text, due_on date, owner_email text)
+language sql stable security definer set search_path = '' as $$
+  select i.id, i.category_id, i.title, c.name, d.kind, d.due_on, u.email::text
+  from public.items i
+  join public.categories c on c.id = i.category_id
+  join auth.users u on u.id = c.owner_id
+  cross join lateral (values ('service', i.next_service_due), ('warranty', i.warranty_ends)) d (kind, due_on)
+  where i.status in ('owned', 'in_service', 'loaned')
+    and d.due_on between p_today - p_days and p_today + p_days
+    and not exists (select 1 from public.reminder_log r where r.item_id = i.id and r.kind = d.kind and r.due_on = d.due_on)
+  order by u.email, d.due_on, i.title, d.kind;
+$$;
+revoke all on function public.due_reminders(date, integer) from public, anon, authenticated;
+grant execute on function public.due_reminders(date, integer) to service_role;
+
+-- 9. Site Owners see every account (not collections) and can disable, remove,
+-- promote or demote them.
+create function watch_inventory_private.require_site_owner()
+returns void language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not watch_inventory_private.is_site_owner() then
+    raise exception 'Only a site Owner can manage accounts.' using errcode = '42501';
+  end if;
+end;
+$$;
+
+create function public.list_accounts()
+returns table (user_id uuid, email text, role text, created_at timestamptz, last_sign_in_at timestamptz, disabled boolean)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform watch_inventory_private.require_site_owner();
+  return query
+    select u.id, u.email::text, coalesce(m.role, 'member'), u.created_at, u.last_sign_in_at,
+      coalesce(u.banned_until > now(), false)
+    from auth.users u left join public.members m on m.user_id = u.id
+    order by lower(u.email);
+end;
+$$;
+
+-- Disabling bans sign-in and ends refresh tokens; an open access token lasts
+-- until it expires.
+create function public.set_account_disabled(p_user uuid, p_disabled boolean)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform watch_inventory_private.require_site_owner();
+  if p_user = (select auth.uid()) then
+    raise exception 'You cannot disable your own account.' using errcode = '22023';
+  end if;
+  update auth.users set banned_until = case when p_disabled then now() + interval '100 years' end where id = p_user;
+  if not found then
+    raise exception 'No such account.' using errcode = 'P0002';
+  end if;
+  if p_disabled then
+    delete from auth.sessions where user_id = p_user;
+  end if;
+end;
+$$;
+
+create function public.set_site_role(p_user uuid, p_role text)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  perform watch_inventory_private.require_site_owner();
+  if p_role not in ('owner', 'member') then
+    raise exception 'Choose owner or member.' using errcode = '22023';
+  end if;
+  if p_role = 'member' and (select role from public.members where user_id = p_user) = 'owner'
+    and (select count(*) from public.members where role = 'owner') = 1 then
+    raise exception 'The site needs at least one Owner.' using errcode = '22023';
+  end if;
+  update public.members set role = p_role where user_id = p_user;
+  if not found then
+    raise exception 'No such account.' using errcode = 'P0002';
+  end if;
+end;
+$$;
+
+-- Returns the stored files of the removed account, for the app to delete.
+create function public.remove_account(p_user uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_files jsonb;
+begin
+  perform watch_inventory_private.require_site_owner();
+  if p_user = (select auth.uid()) then
+    raise exception 'You cannot remove your own account.' using errcode = '22023';
+  end if;
+  if (select role from public.members where user_id = p_user) = 'owner'
+    and (select count(*) from public.members where role = 'owner') = 1 then
+    raise exception 'The site needs at least one Owner.' using errcode = '22023';
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object('bucket', f.bucket, 'path', f.path) order by f.bucket, f.path), '[]') into v_files
+  from (
+    select 'watch-photos' as bucket, p.path from public.item_photos p
+      join public.items i on i.id = p.item_id join public.categories c on c.id = i.category_id where c.owner_id = p_user
+    union all select 'watch-photos', p.thumb_path from public.item_photos p
+      join public.items i on i.id = p.item_id join public.categories c on c.id = i.category_id
+      where c.owner_id = p_user and p.thumb_path is not null
+    union all select 'attachments', a.path from public.attachments a
+      left join public.items i on i.id = a.item_id join public.categories c on c.id = coalesce(a.category_id, i.category_id)
+      where c.owner_id = p_user and a.path is not null
+    union all select 'category-icons', c.icon_path from public.categories c where c.owner_id = p_user and c.icon_path is not null
+    union all select 'photo-inbox', b.path from public.inbox_photos b where b.user_id = p_user
+    union all select 'photo-inbox', b.thumb_path from public.inbox_photos b where b.user_id = p_user and b.thumb_path is not null
+  ) f;
+  delete from auth.users where id = p_user;
+  if not found then
+    raise exception 'No such account.' using errcode = 'P0002';
+  end if;
+  return v_files;
+end;
+$$;
+
+revoke all on function watch_inventory_private.require_site_owner(), public.list_accounts(),
+  public.set_account_disabled(uuid, boolean), public.set_site_role(uuid, text), public.remove_account(uuid)
+  from public, anon, authenticated;
+grant execute on function watch_inventory_private.require_site_owner(), public.list_accounts(),
+  public.set_account_disabled(uuid, boolean), public.set_site_role(uuid, text), public.remove_account(uuid)
+  to authenticated;
 
 -- Everything now uses session_ok, is_site_owner or category ownership.
 drop function watch_inventory_private.is_owner();

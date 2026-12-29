@@ -62,17 +62,23 @@ function rawValues(fields: CategoryField[], form: FormData): Map<string, ItemVal
   return map;
 }
 
-export async function chooser(db: Database, member: Member) {
+// GET / for the member's own collection, /shared/<owner> for one shared with them.
+export async function chooser(db: Database, member: Member, ownerId = member.user_id) {
+  const sharer = ownerId === member.user_id ? undefined : member.sharers?.find((s) => s.user_id === ownerId);
+  if (ownerId !== member.user_id && !sharer) throw new HttpError(404, 'Nothing is shared with you from this account.');
+  const categories = (ensure(await db.from('categories').select('*').eq('owner_id', ownerId).order('position')) ?? []) as Category[];
+  const ids = categories.map((c) => c.id);
+  const inView = (row: { category_id: string }) => ids.includes(row.category_id);
   const today = new Date().toISOString().slice(0, 10);
   const ahead = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
-  const [categories, totals, due, alerts] = await Promise.all([
-    db.from('categories').select('*').order('position'), collectionTotals(db),
+  const [totals, due, alerts] = await Promise.all([
+    collectionTotals(db, ids),
     db.from('items').select('id, category_id, title, created_at, next_service_due, warranty_ends')
-      .in('status', heldStatuses).or(`next_service_due.lte.${ahead},warranty_ends.lte.${ahead}`),
+      .in('category_id', ids).in('status', heldStatuses).or(`next_service_due.lte.${ahead},warranty_ends.lte.${ahead}`),
     accuracyAlerts(db),
   ]);
-  return html(page('My Collection', categoryGrid(member, (ensure(categories) ?? []) as Category[], totals,
-    dueSoon((ensure(due) ?? []) as Item[], today), alerts), member));
+  return html(page(sharer ? `Shared by ${sharer.email}` : 'My Collection', categoryGrid(member, categories, totals,
+    dueSoon((ensure(due) ?? []) as Item[], today), alerts.filter((a) => inView(a.item)), sharer), member));
 }
 
 // Items in a category filtered by q= and ordered by sort=, shared by the list and export.
@@ -149,7 +155,7 @@ export async function categoryList(db: Database, member: Member, categoryId: str
     ])
     : [[] as ItemValue[], [] as ItemPhoto[]];
   const [attachments, tags, filterTags, totals, worn] = await Promise.all([
-    categoryAttachments(db, categoryId), tagsForItems(db, ids), categoryTags(db, categoryId), collectionTotals(db, categoryId),
+    categoryAttachments(db, categoryId), tagsForItems(db, ids), categoryTags(db, categoryId), collectionTotals(db, [categoryId]),
     ids.length ? db.from('wear_log').select('item_id').in('item_id', ids).eq('worn_on', todayIn()) : null,
   ]);
   const wornToday = new Set(((worn ? ensure(worn) : null) ?? [] as { item_id: string }[]).map((w) => w.item_id));

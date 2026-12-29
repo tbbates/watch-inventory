@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+// Test owner of every category.
+const allOwned = new Proxy({}, { get: () => 'owner' }) as any;
 
 const field = (over: Record<string, unknown>) =>
   ({ id: 'f', category_id: 'c', label: 'Field', field_type: 'text', options: null, position: 0, required: false, ...over }) as any;
@@ -33,7 +35,7 @@ test('itemFromForm requires a title and collects non-empty values', async () => 
 
 test('canView/canEdit respect owner and per-category grants', async () => {
   const { canView, canEdit } = await import('../lib/model.ts');
-  const owner = { user_id: 'o', email: 'o', role: 'owner', access: {} } as any;
+  const owner = { user_id: 'o', email: 'o', role: 'owner', access: allOwned } as any;
   const m = { user_id: 'm', email: 'm', role: 'member', access: { A: 'editor', B: 'viewer' } } as any;
   assert.equal(canEdit(owner, 'anything'), true);
   assert.equal(canEdit(m, 'A'), true);
@@ -56,7 +58,7 @@ test('auditor sees money; viewer sees the item but not money', async () => {
   const m = { user_id: 'm', email: 'm', role: 'member', access: { A: 'auditor', B: 'viewer', E: 'editor' } } as any;
   assert.deepEqual(['A', 'B', 'E', 'C'].map((c) => [canView(m, c), canEdit(m, c), canSeeMoney(m, c)]),
     [[true, false, true], [true, false, false], [true, true, true], [false, false, false]]);
-  assert.equal(canSeeMoney({ ...m, role: 'owner', access: {} }, 'anything'), true);
+  assert.equal(canSeeMoney({ ...m, access: { X: 'owner' } }, 'X'), true);
 });
 
 test('visibleFields drops money fields for viewers only', async () => {
@@ -64,6 +66,15 @@ test('visibleFields drops money fields for viewers only', async () => {
   const fields = [{ id: 't', field_type: 'text' }, { id: 'p', field_type: 'money' }] as any;
   const as = (role: string) => visibleFields({ user_id: 'm', email: 'm', role: 'member', access: { A: role } } as any, 'A', fields).map((f) => f.id);
   assert.deepEqual([as('viewer'), as('auditor')], [['t'], ['t', 'p']]);
+});
+
+test('owning a category is per category; the site Owner role gives no access', async () => {
+  const { canView, canEdit, canSeeMoney, canConnect } = await import('../lib/model.ts');
+  const m = { user_id: 'm', email: 'm', role: 'member', access: { A: 'owner' } } as any;
+  assert.deepEqual([canView(m, 'A'), canEdit(m, 'A'), canSeeMoney(m, 'A')], [true, true, true]);
+  const site = { user_id: 'o', email: 'o', role: 'owner', access: { B: 'viewer' } } as any;
+  assert.deepEqual([canView(site, 'A'), canEdit(site, 'B'), canSeeMoney(site, 'B')], [false, false, false]);
+  assert.equal(canConnect({ ...m, access: {} }), true, 'anyone can connect their own collection');
 });
 
 test('grantsFromForm keeps auditor selections', async () => {
@@ -74,7 +85,7 @@ test('grantsFromForm keeps auditor selections', async () => {
 
 test('sharing offers Auditor, Viewer and Editor', async () => {
   const { sharing } = await import('../lib/views.ts');
-  const owner = { user_id: 'o', email: 'o', role: 'owner', access: {} } as any;
+  const owner = { user_id: 'o', email: 'o', role: 'owner', access: allOwned } as any;
   const html = sharing(owner, [{ user_id: 'u', email: 'x@y.test', grants: { A: 'auditor' } }], [], [{ id: 'A', name: 'Alpha' } as any], '', '');
   assert.match(html, /<option value="auditor" selected>Auditor<\/option>/);
   assert.match(html, /<option value="viewer">Viewer<\/option>/);
@@ -113,7 +124,7 @@ test('journal entries and blog posts render markdown', async () => {
   const { itemJournal, blogPost } = await import('../lib/views.ts');
   const item = { id: 'i', category_id: 'A', title: 'T' } as never;
   const entries = [{ id: 'e1', item_id: 'i', author_email: 'a@b.test', body: '**hi**', created_at: '2026-01-01T00:00:00Z' }] as never;
-  const owner = { role: 'owner', grants: {} } as never;
+  const owner = { role: 'owner', access: allOwned } as never;
   assert.match(itemJournal('A', item, entries, [], owner), /<strong>hi<\/strong>/);
   assert.match(blogPost({ ...samplePost, body: '# Title' }), /<h1>Title<\/h1>/);
 });
@@ -199,7 +210,7 @@ test('journal entries get an edit form for editors only', async () => {
   assert.doesNotMatch(itemJournal('A', item, entries, [], viewer), /journal\/e1/);
 });
 
-const owner = { user_id: 'o', email: 'o', role: 'owner', access: {} } as any;
+const owner = { user_id: 'o', email: 'o', role: 'owner', access: allOwned } as any;
 const member = { user_id: 'm', email: 'm', role: 'member', access: { A: 'auditor' } } as any;
 
 test('page shell has a hamburger that controls the sidebar nav', async () => {
@@ -207,7 +218,7 @@ test('page shell has a hamburger that controls the sidebar nav', async () => {
   const out = page('T', '<p>x</p>', owner);
   assert.match(out, /<button[^>]*class="sidebar-toggle"[^>]*aria-controls="sidebar"[^>]*aria-expanded="true"/);
   assert.match(out, /<aside id="sidebar" class="sidebar">[\s\S]*href="\/categories"[\s\S]*Sign out[\s\S]*<\/aside>/);
-  assert.doesNotMatch(page('T', '', member), /href="\/categories"/);
+  assert.match(page('T', '', member), /href="\/categories"/, 'everyone has a collection');
   assert.match(page('T', '', null), /<aside id="sidebar"[\s\S]*href="\/sign-in"/);
 });
 
@@ -256,7 +267,7 @@ test('tags: chips escape, editors get add/remove, the list filters by tag', asyn
   const { itemDetail, itemList, tagPage } = await import('../lib/views.ts');
   const cat = { id: 'A', name: 'Watches', icon_path: null, icon_title: null, hide_name: false, position: 0 };
   const item = { id: 'i', category_id: 'A', title: 'T', created_at: '' };
-  const tags = [{ id: 't1', name: '<b>Gift</b>' }];
+  const tags = [{ id: 't1', name: '<b>Gift</b>', owner_id: 'o' }];
   const editor = { user_id: 'm', email: 'm', role: 'member', access: { A: 'editor' } } as any;
   const edit = itemDetail(cat, [], item, [], [], [], [], editor, '', tags, tags);
   assert.match(edit, /&lt;b&gt;Gift&lt;\/b&gt;/);
@@ -341,11 +352,11 @@ test('sign-in and two-factor forms carry next', async () => {
   assert.match(mfaEnroll('f', 'data:', 'S', true, '', next), hidden);
 });
 
-test('canConnect: owner or an editor somewhere', async () => {
+test('canConnect: anyone can connect', async () => {
   const { canConnect } = await import('../lib/model.ts');
   assert.equal(canConnect(owner), true);
   assert.equal(canConnect({ ...member, access: { A: 'viewer', B: 'editor' } }), true);
-  assert.equal(canConnect(member), false);
+  assert.equal(canConnect(member), true);
 });
 
 test('consent page names the client, escapes it, and posts both choices', async () => {
@@ -607,8 +618,11 @@ test('sidebar groups tags, sharing, two-factor and sign out under Settings', asy
   assert.match(main, /href="\/">Collection[\s\S]*href="\/blog"[\s\S]*href="\/categories"/);
   assert.doesNotMatch(main, /\/tags|\/sharing|\/mfa|sign-out/);
   assert.match(settings, /<summary>Settings<\/summary>[\s\S]*href="\/tags"[\s\S]*href="\/sharing"[\s\S]*href="\/mfa"[\s\S]*action="\/auth\/sign-out"/);
-  assert.doesNotMatch(nav(member), /\/sharing|\/categories/);
-  assert.match(nav(member), /<details class="settings">[\s\S]*href="\/tags"[\s\S]*href="\/mfa"/);
+  assert.match(nav(member), /href="\/categories"[\s\S]*<details class="settings">[\s\S]*href="\/tags"[\s\S]*href="\/sharing"[\s\S]*href="\/mfa"/);
+  assert.match(nav(owner), /href="\/accounts">Accounts/);
+  assert.doesNotMatch(nav(member), /\/accounts|Shared with me/);
+  const shared = nav({ ...member, sharers: [{ user_id: 'u1', email: 'ann@x.test' }, { user_id: 'u2', email: '<b>' }] });
+  assert.match(shared, /<details class="shared"><summary>Shared with me<\/summary><a href="\/shared\/u1">ann@x.test<\/a><a href="\/shared\/u2">&lt;b&gt;<\/a><\/details>/);
   assert.doesNotMatch(nav(null), /Settings/);
 });
 
@@ -893,4 +907,14 @@ test('liveStamp is stable for the same page and changes with content', async () 
   assert.equal(liveStamp('<p>a</p>'), liveStamp('<p>a</p>'));
   assert.notEqual(liveStamp('<p>a</p>'), liveStamp('<p>b</p>'));
   assert.match(liveStamp('<p>a</p>'), /^<span hidden data-live="[0-9a-f]{16}"><\/span>$/);
+});
+
+test('a shared collection page names its owner and offers no new category', async () => {
+  const { categoryGrid } = await import('../lib/views.ts');
+  const cats = [{ id: 'A', name: 'Watches' }] as never;
+  assert.match(categoryGrid(member, cats), /<h1>My Collection<\/h1>/);
+  const shared = categoryGrid(member, [], undefined, [], [], { user_id: 'u1', email: '<ann>' });
+  assert.match(shared, /<h1>Shared by &lt;ann&gt;<\/h1>/);
+  assert.doesNotMatch(shared, /categories\/new/);
+  assert.match(categoryGrid(member, []), /href="\/categories\/new"/, 'everyone can start a collection');
 });
