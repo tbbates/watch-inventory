@@ -39,10 +39,10 @@ insert into auth.users (id, email, email_confirmed_at) values
   ('00000000-0000-0000-0000-000000000003', 'viewer@example.test', now());
 
 -- Categories A, B, C each with one text field.
-insert into public.categories (id, name, position) values
-  ('a0000000-0000-0000-0000-000000000001', 'Alpha', 0),
-  ('b0000000-0000-0000-0000-000000000002', 'Beta', 1),
-  ('c0000000-0000-0000-0000-000000000003', 'Gamma', 2);
+insert into public.categories (owner_id, id, name, position) values
+  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Alpha', 0),
+  ('00000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000002', 'Beta', 1),
+  ('00000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000003', 'Gamma', 2);
 insert into public.category_fields (id, category_id, label, field_type, position) values
   ('f0000000-0000-0000-0000-0000000000fa', 'a0000000-0000-0000-0000-000000000001', 'note', 'text', 0),
   ('f0000000-0000-0000-0000-0000000000fb', 'b0000000-0000-0000-0000-000000000002', 'note', 'text', 0),
@@ -84,10 +84,10 @@ insert into public.member_categories (user_id, category_id, role) values
   ('00000000-0000-0000-0000-000000000003', 'b0000000-0000-0000-0000-000000000002', 'auditor');
 
 -- Tags: one only on Alpha, one only on Gamma, one shared by Alpha and Beta.
-insert into public.tags (id, name, created_by) values
-  ('60000000-0000-0000-0000-0000000000a1', 'alpha-only', '00000000-0000-0000-0000-000000000001'),
-  ('60000000-0000-0000-0000-0000000000c3', 'gamma-only', '00000000-0000-0000-0000-000000000001'),
-  ('60000000-0000-0000-0000-0000000000ab', 'shared', '00000000-0000-0000-0000-000000000001');
+insert into public.tags (owner_id, id, name, created_by) values
+  ('00000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-0000000000a1', 'alpha-only', '00000000-0000-0000-0000-000000000001'),
+  ('00000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-0000000000c3', 'gamma-only', '00000000-0000-0000-0000-000000000001'),
+  ('00000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-0000000000ab', 'shared', '00000000-0000-0000-0000-000000000001');
 insert into public.item_tags (item_id, tag_id) values
   ('10000000-0000-0000-0000-0000000000a1', '60000000-0000-0000-0000-0000000000a1'),
   ('10000000-0000-0000-0000-0000000000c3', '60000000-0000-0000-0000-0000000000c3'),
@@ -115,9 +115,9 @@ insert into public.accuracy_checks (id, item_id, checked_on, seconds_per_day, cr
   ('a1000000-0000-0000-0000-0000000000b2', '10000000-0000-0000-0000-0000000000b2', '2026-12-01', 3.5, '00000000-0000-0000-0000-000000000001');
 
 -- Invites: unconfirmed (no match), new (editor on Alpha).
-insert into public.collection_invites (email) values ('unconfirmed@example.test'), ('new@example.test');
-insert into public.invite_categories (email, category_id, role) values
-  ('new@example.test', 'a0000000-0000-0000-0000-000000000001', 'editor');
+insert into public.collection_invites (invited_by, email) values ('00000000-0000-0000-0000-000000000001', 'unconfirmed@example.test'), ('00000000-0000-0000-0000-000000000001', 'new@example.test');
+insert into public.invite_categories (invited_by, email, category_id, role) values
+  ('00000000-0000-0000-0000-000000000001', 'new@example.test', 'a0000000-0000-0000-0000-000000000001', 'editor');
 
 insert into public.blog_posts (slug, title, body, published_at, image_path, item_id) values
   ('published', 'Published', 'Public body', now(), 'published.jpg', '10000000-0000-0000-0000-0000000000a1'),
@@ -150,7 +150,7 @@ select pg_temp.check_permission((select array_agg(slug) from public.published_bl
 -- Outsider: confirmed but not invited.
 set local role authenticated;
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000005', 'outsider@example.test');
-select pg_temp.check_permission(public.claim_collection_invite() is null, 'a confirmed outsider needs an invite');
+select pg_temp.check_permission(public.claim_collection_invite() = 'member', 'a confirmed account gets its own empty collection');
 select pg_temp.check_permission(not exists (select from public.items), 'outsider items are private');
 select pg_temp.check_permission(not exists (select from public.categories), 'outsider categories are private');
 select pg_temp.denied($q$insert into public.items (category_id, title) values ('a0000000-0000-0000-0000-000000000001', 'X')$q$,
@@ -288,8 +288,8 @@ select pg_temp.check_permission(not exists (select from storage.objects
 
 select pg_temp.denied($q$insert into public.blog_posts (slug, title, body) values ('member', 'Member', 'Body')$q$,
   'non-owner cannot create posts');
-select pg_temp.denied($q$insert into public.categories (name, position) values ('New', 9)$q$,
-  'non-owner cannot create categories');
+select pg_temp.denied($q$insert into public.categories (owner_id, name, position)
+  values ('00000000-0000-0000-0000-000000000001', 'New', 9)$q$, 'a member cannot create a category for someone else');
 
 -- Tags as the member (editor on Alpha, viewer on Beta).
 select pg_temp.check_permission((select array_agg(name order by name) from public.tags) = array['alpha-only', 'shared'],
@@ -305,7 +305,8 @@ select pg_temp.check_permission(exists (select from public.tags where name = 'ga
   'a tag becomes visible once it is on an item the member can see');
 delete from public.item_tags where item_id = '10000000-0000-0000-0000-0000000000a1'
   and tag_id = (select tag_id from added where name = 'New tag');
-select pg_temp.check_permission(exists (select from public.tags where name = 'New tag'), 'the creator still sees an unused tag');
+select pg_temp.check_permission(not exists (select from public.tags where name = 'New tag'),
+  'an unused tag belongs to the category owner, not the editor who made it');
 select pg_temp.denied($q$select public.add_item_tags('10000000-0000-0000-0000-0000000000b2', array['x'])$q$, 'viewer cannot tag items');
 select pg_temp.denied($q$select public.add_item_tags('10000000-0000-0000-0000-0000000000c3', array['x'])$q$, 'member cannot tag ungranted items');
 select pg_temp.denied($q$insert into public.tags (name) values ('direct')$q$, 'tags are not inserted directly');
@@ -445,7 +446,7 @@ select pg_temp.check_permission((select count(*) from public.items) >= 3, 'owner
 select pg_temp.check_permission((select count(*) from public.members) = 4, 'owner can read the roster');
 select pg_temp.check_permission((select item_id from public.blog_posts where slug = 'published') =
   '10000000-0000-0000-0000-0000000000a1', 'owner can read the private blog association');
-insert into public.categories (id, name, position) values ('d0000000-0000-0000-0000-000000000004', 'Delta', 3);
+insert into public.categories (owner_id, id, name, position) values ('00000000-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000004', 'Delta', 3);
 delete from public.categories where id = 'd0000000-0000-0000-0000-000000000004';
 select pg_temp.check_permission(not exists (select from public.categories where name = 'Delta'),
   'owner can add and remove categories');
@@ -479,7 +480,7 @@ select pg_temp.check_permission(not exists (select from public.item_valuations w
 reset role;
 select pg_temp.denied($q$insert into auth.users (id, email)
   values ('00000000-0000-0000-0000-000000000007', 'stranger@example.test')$q$, 'uninvited sign-up is refused');
-insert into public.collection_invites (email) values ('later@example.test');
+insert into public.collection_invites (invited_by, email) values ('00000000-0000-0000-0000-000000000001', 'later@example.test');
 insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000008', 'Later@example.test');
 select pg_temp.check_permission(exists (select from auth.users where email = 'Later@example.test'),
   'invited sign-up is allowed, ignoring case');
@@ -493,7 +494,7 @@ select pg_temp.check_permission(not exists (select from public.categories),
   'owner with an authenticator gets no owner rights at aal1');
 select pg_temp.denied($q$insert into public.categories (name, position) values ('Aal1', 9)$q$,
   'owner at aal1 cannot create categories');
-select pg_temp.check_permission(watch_inventory_private.is_owner() is false, 'is_owner is false, not null, at aal1');
+select pg_temp.check_permission(watch_inventory_private.is_site_owner() is false, 'is_site_owner is false, not null, at aal1');
 select pg_temp.denied($q$select public.restore_collection('{"version":2}', false)$q$, 'owner at aal1 cannot restore');
 select set_config('request.jwt.claims', jsonb_build_object('sub', '00000000-0000-0000-0000-000000000001',
   'email', 'owner@example.test', 'role', 'authenticated', 'aal', 'aal2')::text, true);

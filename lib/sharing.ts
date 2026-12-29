@@ -12,6 +12,17 @@ async function categoryIds(db: Database) {
   return categories;
 }
 
+// An existing account gets a "shared with you" note; anyone else a sign-up link.
+function shareMail(from: string, to: string, origin: string, categories: string[]): Mail {
+  const what = categories.join(', ');
+  return {
+    to, subject: `${from} shared part of a Zeit Safe collection with you`,
+    text: `${from} shared ${what} with you on Zeit Safe.\n\nFind it under Shared with me:\n${origin}/\n`,
+    html: `<p>${e(from)} shared ${e(what)} with you on Zeit Safe.</p>`
+      + `<p>Find it under Shared with me: <a href="${e(origin)}/">${e(origin)}/</a></p>`,
+  };
+}
+
 function inviteMail(from: string, to: string, link: string, categories: string[]): Mail {
   const what = categories.join(', ');
   return {
@@ -65,15 +76,12 @@ export async function sharingPost(db: Database, member: Member, parts: string[],
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new InputError('Enter a valid email address.');
     const grants = grantsFromForm(ids, form);
     if (!grants.length) throw new InputError('Grant access to at least one category.');
-    const existing = ensure(await db.from('members').select('user_id').eq('email', email).maybeSingle());
-    if (existing) throw new InputError('This email already has collection access. Change it in Members.');
-    ensure(await db.from('collection_invites').upsert({ email }));
-    ensure(await db.from('invite_categories').delete().eq('email', email));
-    ensure(await db.from('invite_categories').insert(grants.map((g) => ({ ...g, email }))));
+    const result = ensure(await db.rpc('share_categories', { p_email: email, p_grants: grants })) as 'granted' | 'invited';
     const names = categories.filter((c) => grants.some((g) => g.category_id === c.id)).map((c) => c.name);
-    let message = `Invitation emailed to ${email}.`;
+    let message = result === 'granted' ? `Shared with ${email}.` : `Invitation emailed to ${email}.`;
     try {
-      await (send ?? smtpSender())(inviteMail(member.email, email, `${origin}/accept-invite`, names));
+      await (send ?? smtpSender())(result === 'granted' ? shareMail(member.email, email, origin, names)
+        : inviteMail(member.email, email, `${origin}/accept-invite`, names));
     } catch (error) {
       console.error('Invite email failed', error);
       message = 'Invitation created, but the email could not be sent. Share the link below with the recipient.';

@@ -22,9 +22,9 @@ insert into auth.users (id, email, email_confirmed_at) values
 insert into public.members (user_id, email, role) values
   ('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'owner'),
   ('00000000-0000-0000-0000-000000000002', 'member@example.test', 'member');
-insert into public.categories (id, name, position) values
-  ('a0000000-0000-0000-0000-000000000001', 'Alpha', 10),
-  ('c0000000-0000-0000-0000-000000000003', 'Gamma', 12);
+insert into public.categories (owner_id, id, name, position) values
+  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Alpha', 10),
+  ('00000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000003', 'Gamma', 12);
 insert into public.member_categories (user_id, category_id, role) values
   ('00000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'auditor');
 insert into public.category_fields (id, category_id, label, field_type, position) values
@@ -42,9 +42,9 @@ insert into public.journal_entries (id, item_id, author_id, author_email, body) 
     'owner@example.test', 'Serviced the movement & regulated <b>it</b> today'),
   ('30000000-0000-0000-0000-0000000000c3', '10000000-0000-0000-0000-0000000000c3', '00000000-0000-0000-0000-000000000001',
     'owner@example.test', 'Serviced the gamma watch');
-insert into public.tags (id, name, created_by) values
-  ('60000000-0000-0000-0000-0000000000a1', 'moonwatch', '00000000-0000-0000-0000-000000000001'),
-  ('60000000-0000-0000-0000-0000000000c3', 'moonsecret', '00000000-0000-0000-0000-000000000001');
+insert into public.tags (owner_id, id, name, created_by) values
+  ('00000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-0000000000a1', 'moonwatch', '00000000-0000-0000-0000-000000000001'),
+  ('00000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-0000000000c3', 'moonsecret', '00000000-0000-0000-0000-000000000001');
 insert into public.item_tags (item_id, tag_id) values
   ('10000000-0000-0000-0000-0000000000a1', '60000000-0000-0000-0000-0000000000a1'),
   ('10000000-0000-0000-0000-0000000000c3', '60000000-0000-0000-0000-0000000000c3');

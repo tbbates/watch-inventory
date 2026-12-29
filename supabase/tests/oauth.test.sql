@@ -55,10 +55,10 @@ insert into auth.oauth_consents (id, user_id, client_id, scopes, granted_at) val
 insert into public.members (user_id, email, role) values
   ('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'owner'),
   ('00000000-0000-0000-0000-000000000002', 'member@example.test', 'member');
-insert into public.categories (id, name, position) values
-  ('a0000000-0000-0000-0000-000000000001', 'Alpha', 10),
-  ('b0000000-0000-0000-0000-000000000002', 'Beta', 11),
-  ('c0000000-0000-0000-0000-000000000003', 'Gamma', 12);
+insert into public.categories (owner_id, id, name, position) values
+  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Alpha', 10),
+  ('00000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000002', 'Beta', 11),
+  ('00000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000003', 'Gamma', 12);
 insert into public.member_categories (user_id, category_id, role) values
   ('00000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'editor'),
   ('00000000-0000-0000-0000-000000000002', 'b0000000-0000-0000-0000-000000000002', 'viewer');
@@ -74,8 +74,8 @@ insert into public.item_photos (id, item_id, path, filename, is_cover) values
 insert into public.journal_entries (id, item_id, author_id, author_email, body) values
   ('30000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000001',
     'owner@example.test', 'Bought it');
-insert into public.tags (id, name, created_by) values
-  ('60000000-0000-0000-0000-0000000000a1', 'serviced', '00000000-0000-0000-0000-000000000001');
+insert into public.tags (owner_id, id, name, created_by) values
+  ('00000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-0000000000a1', 'serviced', '00000000-0000-0000-0000-000000000001');
 insert into public.item_tags (item_id, tag_id) values
   ('10000000-0000-0000-0000-0000000000a1', '60000000-0000-0000-0000-0000000000a1');
 insert into public.attachments (id, item_id, url, label) values
@@ -218,7 +218,7 @@ set local role authenticated;
 
 -- Owner through Claude: no owner rights until the client is approved at aal2.
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'c1000000-0000-0000-0000-000000000001');
-select pg_temp.check(watch_inventory_private.is_owner() is false, 'unapproved client gives no owner rights');
+select pg_temp.check(watch_inventory_private.is_site_owner() is false, 'unapproved client gives no owner rights');
 select pg_temp.check(public.has_owner_rights() is false, 'has_owner_rights agrees');
 select pg_temp.check(not exists (select from public.items), 'unapproved owner token sees nothing');
 select pg_temp.fails($q$select public.record_oauth_approval('c1000000-0000-0000-0000-000000000001')$q$, 'OAuth token approves itself');
@@ -230,7 +230,7 @@ select public.record_oauth_approval('c1000000-0000-0000-0000-000000000001');
 select public.record_oauth_approval('c1000000-0000-0000-0000-000000000001');
 
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'c1000000-0000-0000-0000-000000000001');
-select pg_temp.check(watch_inventory_private.is_owner(), 'approved client gives owner rights');
+select pg_temp.check(watch_inventory_private.is_site_owner(), 'approved client gives owner rights');
 select pg_temp.check(public.has_owner_rights(), 'has_owner_rights agrees after approval');
 select pg_temp.check((select count(*) = 5 from public.items), 'approved owner token reads every category');
 select pg_temp.check((select changed from public.add_journal_text('10000000-0000-0000-0000-0000000000c3', null, 'Owner note')),
@@ -255,7 +255,7 @@ select pg_temp.check((select title = 'First post' and image_path like '%a6.jpg' 
 select pg_temp.check((select count(*) = 1 from storage.objects where bucket_id = 'blog-photos'), 'blog photo not deleted by token');
 
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'c2000000-0000-0000-0000-000000000002');
-select pg_temp.check(watch_inventory_private.is_owner() is false, 'another client is not approved');
+select pg_temp.check(watch_inventory_private.is_site_owner() is false, 'another client is not approved');
 
 -- Revoking consent in Supabase ends owner rights.
 reset role;
@@ -263,7 +263,7 @@ update auth.oauth_consents set revoked_at = now() where client_id = 'c1000000-00
   and user_id = '00000000-0000-0000-0000-000000000001';
 set local role authenticated;
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'c1000000-0000-0000-0000-000000000001');
-select pg_temp.check(watch_inventory_private.is_owner() is false, 'revoked consent ends owner rights');
+select pg_temp.check(watch_inventory_private.is_site_owner() is false, 'revoked consent ends owner rights');
 
 -- Browser sessions keep deletes.
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test', null, 'aal2');

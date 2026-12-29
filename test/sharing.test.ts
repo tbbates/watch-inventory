@@ -3,22 +3,28 @@ import test from 'node:test';
 import type { Mail } from '../lib/mail.ts';
 
 // Chainable fake: every call returns itself, awaiting yields the table's result.
-function fakeDb(results: Record<string, { data?: unknown }>) {
+function fakeDb(results: Record<string, { data?: unknown }>, rpcs: unknown[] = []) {
   const chain = (name: string): unknown => new Proxy({}, {
     get: (_t, key) => key === 'then'
       ? (ok: (v: unknown) => void) => ok({ data: null, error: null, ...results[name] })
       : () => chain(name),
   });
-  return { from: (t: string) => chain(t) } as never;
+  return {
+    from: (t: string) => chain(t),
+    rpc: (n: string, args: unknown) => { rpcs.push([n, args]); return chain(n); },
+  } as never;
 }
 
 const owner = { user_id: 'o', email: 'owner@example.test', role: 'owner', access: {} } as never;
-const db = fakeDb({ categories: { data: [{ id: 'A', name: 'Watches <1>' }, { id: 'B', name: 'Rings' }] } });
+const cats = { data: [{ id: 'A', name: 'Watches <1>' }, { id: 'B', name: 'Rings' }] };
+const db = fakeDb({ categories: cats, share_categories: { data: 'invited' } });
 const inviteForm = () => { const f = new FormData(); f.set('email', 'New@Example.test'); f.set('role_A', 'viewer'); return f; };
 
 test('an invitation emails the recipient, sent from MAIL_FROM', async () => {
   const { sharingPost } = await import('../lib/sharing.ts');
   const sent: Mail[] = [];
+  const rpcs: unknown[] = [];
+  const db = fakeDb({ categories: cats, share_categories: { data: 'invited' } }, rpcs);
   const res = await sharingPost(db, owner, ['sharing', 'invite'], inviteForm(), 'https://zeitsafe.test', async (m) => { sent.push(m); });
   assert.match(res.headers.get('location')!, /message=Invitation\+emailed\+to\+new%40example\.test/);
   assert.equal(sent.length, 1);
@@ -29,6 +35,19 @@ test('an invitation emails the recipient, sent from MAIL_FROM', async () => {
   assert.match(sent[0].text, /new@example\.test/);
   assert.match(sent[0].html, /Watches &lt;1&gt;/);
   assert.doesNotMatch(sent[0].text, /Rings/);
+  assert.deepEqual(rpcs, [['share_categories', { p_email: 'new@example.test', p_grants: [{ category_id: 'A', role: 'viewer' }] }]]);
+});
+
+test('sharing with an existing account says so, with no sign-up link', async () => {
+  const { sharingPost } = await import('../lib/sharing.ts');
+  const sent: Mail[] = [];
+  const db = fakeDb({ categories: cats, share_categories: { data: 'granted' } });
+  const res = await sharingPost(db, owner, ['sharing', 'invite'], inviteForm(), 'https://zeitsafe.test', async (m) => { sent.push(m); });
+  assert.match(res.headers.get('location')!, /message=Shared\+with\+new%40example\.test/);
+  assert.match(sent[0].subject, /shared/i);
+  assert.match(sent[0].text, /owner@example\.test shared Watches <1> with you/);
+  assert.match(sent[0].text, /https:\/\/zeitsafe\.test\/\n/);
+  assert.doesNotMatch(sent[0].text, /accept-invite|Sign up/);
 });
 
 test('a failed send keeps the invitation and says to share the link', async () => {

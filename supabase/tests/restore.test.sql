@@ -63,8 +63,8 @@ insert into public.members (user_id, email, role) values
 
 -- Fixtures replace the seeded categories so the snapshot holds only them.
 delete from public.categories;
-insert into public.categories (id, name, position, icon_path, icon_title, hide_name, tracks_accuracy) values
-  ('a0000000-0000-0000-0000-000000000001', 'Alpha', 0, 'a0000000-0000-0000-0000-000000000001/aaaaaaaa-0000-0000-0000-000000000001.png', 'A', true, true);
+insert into public.categories (owner_id, id, name, position, icon_path, icon_title, hide_name, tracks_accuracy) values
+  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Alpha', 0, 'a0000000-0000-0000-0000-000000000001/aaaaaaaa-0000-0000-0000-000000000001.png', 'A', true, true);
 insert into public.category_fields (id, category_id, label, field_type, options, position, required) values
   ('f0000000-0000-0000-0000-0000000000fa', 'a0000000-0000-0000-0000-000000000001', 'Metal', 'select', '{Gold,Steel}', 0, true);
 insert into public.items (id, category_id, title, created_at, next_service_due, warranty_ends,
@@ -88,8 +88,8 @@ insert into public.item_values (item_id, field_id, value_text)
 insert into public.item_valuations (id, item_id, amount, currency, as_of, source, note, created_by, created_at) values
   ('80000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1', 4200.50, 'CHF', '2026-04-05', 'appraisal',
    'Insurance appraisal', '00000000-0000-0000-0000-000000000002', '2026-04-06T07:08:09Z');
-insert into public.tags (id, name, created_by) values
-  ('60000000-0000-0000-0000-000000000001', 'Serviced', '00000000-0000-0000-0000-000000000002');
+insert into public.tags (owner_id, id, name, created_by) values
+  ('00000000-0000-0000-0000-000000000001', '60000000-0000-0000-0000-000000000001', 'Serviced', '00000000-0000-0000-0000-000000000002');
 insert into public.item_tags (item_id, tag_id) values ('10000000-0000-0000-0000-0000000000a1', '60000000-0000-0000-0000-000000000001');
 insert into public.item_photos (id, item_id, path, filename, is_cover, thumb_path) values
   ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-0000000000a1',
@@ -111,10 +111,13 @@ insert into public.blog_posts (id, slug, title, body, published_at, image_path, 
    '50000000-0000-0000-0000-000000000001/dddddddd-0000-0000-0000-000000000001.jpg', '10000000-0000-0000-0000-0000000000a1', true);
 insert into public.member_categories (user_id, category_id, role) values
   ('00000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'editor');
-insert into public.collection_invites (email) values ('invited@example.test');
-insert into public.invite_categories (email, category_id, role)
-  values ('invited@example.test', 'a0000000-0000-0000-0000-000000000001', 'viewer');
+insert into public.collection_invites (invited_by, email) values ('00000000-0000-0000-0000-000000000001', 'invited@example.test');
+insert into public.invite_categories (invited_by, email, category_id, role)
+  values ('00000000-0000-0000-0000-000000000001', 'invited@example.test', 'a0000000-0000-0000-0000-000000000001', 'viewer');
 
+create function pg_temp.strip(rows jsonb, key text) returns jsonb language sql as $$
+  select coalesce(jsonb_agg(r - key), '[]') from jsonb_array_elements(rows) r;
+$$;
 create temp table expected as select pg_temp.snapshot() as manifest;
 -- A grant whose account no longer exists should come back as an invite.
 create temp table backup as select manifest
@@ -122,6 +125,11 @@ create temp table backup as select manifest
        'user_id', '00000000-0000-0000-0000-000000000009', 'category_id', 'a0000000-0000-0000-0000-000000000001', 'role', 'viewer')))
   || jsonb_build_object('members', manifest -> 'members' || jsonb_build_array(jsonb_build_object(
        'user_id', '00000000-0000-0000-0000-000000000009', 'email', 'Gone@example.test', 'role', 'member')))
+  -- Backups made before multi-collection have no owner columns.
+  || jsonb_build_object('categories', pg_temp.strip(manifest -> 'categories', 'owner_id'),
+       'tags', pg_temp.strip(manifest -> 'tags', 'owner_id'),
+       'collection_invites', pg_temp.strip(manifest -> 'collection_invites', 'invited_by'),
+       'invite_categories', pg_temp.strip(manifest -> 'invite_categories', 'invited_by'))
   as manifest from expected;
 grant select on expected, backup to authenticated;
 
@@ -140,7 +148,7 @@ reset role;
 delete from public.blog_posts;
 delete from public.categories;
 delete from public.collection_invites; -- the tag stays behind, unused
-insert into public.categories (name, position) values ('Seeded', 0);
+insert into public.categories (owner_id, name, position) values ('00000000-0000-0000-0000-000000000001', 'Seeded', 0);
 set local role authenticated;
 select pg_temp.sign_in('00000000-0000-0000-0000-000000000001', 'owner@example.test');
 

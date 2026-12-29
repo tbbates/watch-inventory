@@ -10,7 +10,8 @@ begin
 end;
 $$;
 
-insert into public.categories (id, name, position) values ('a0000000-0000-0000-0000-000000000001', 'Alpha', 10);
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000001', 'owner@example.test');
+insert into public.categories (owner_id, id, name, position) values ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Alpha', 10);
 insert into public.items (id, category_id, title, next_service_due, warranty_ends) values
   ('10000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Due soon', '2027-01-20', null),
   ('10000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'Overdue', '2026-12-10', '2027-01-26'),
