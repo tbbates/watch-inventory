@@ -5,7 +5,7 @@ import { authGet, authPost } from '../../lib/auth.ts';
 import { blogGet, blogSave } from '../../lib/blog.ts';
 import { categoriesGet, categoriesPost } from '../../lib/categories.ts';
 import { categoryExport, categoryList, chooser, itemGet, itemPost } from '../../lib/collection.ts';
-import { assertOrigin, currentMember, database, html, HttpError, noCache, redirect, requireMember } from '../../lib/http.ts';
+import { assertOrigin, currentMember, database, homeUrl, html, HttpError, noCache, redirect, requireMember } from '../../lib/http.ts';
 import { mergeGet, mergePost } from '../../lib/merge.ts';
 import { iconGet, photoAction, photoGet, photosRemove, thumbnailsGet, upload } from '../../lib/media.ts';
 import { InputError, safeNext, uuid } from '../../lib/model.ts';
@@ -111,7 +111,7 @@ export async function POST(request: Request) {
     const db = await database();
     const member = await requireMember(db);
     if (section === 'oauth' && p1 === 'consent' && !p2) return await consentPost(db, member, form);
-    if (section === 'sharing') return await sharingPost(db, member, parts, form);
+    if (section === 'sharing') return await sharingPost(db, member, parts, form, homeUrl(request));
     if (section === 'assistant' && !p1) return await assistantPost(db, member, form);
     if (section === 'photos' && p1 && !p2) return await photosPost(db, member, p1, form);
     if (section === 'tags' && p1 && p2 && !p3) return await tagsPost(db, member, p1, p2, form);

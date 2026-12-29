@@ -668,7 +668,7 @@ export function sharing(member: Member, people: Person[], invites: Person[], cat
       <label>Email<input name="email" type="email" required maxlength="254"></label>
       ${grantSelects(categories, {})}
       <button class="button">Create invitation</button></form>
-      <p>After creating an invitation, share this link with the recipient. They must sign up with the invited email.</p>
+      <p>The recipient gets an email with a sign-up link. If it does not arrive, share this link. They must sign up with the invited email.</p>
       <p><a href="${e(signup)}">${e(signup)}</a></p>
     </section>
     <section class="section"><h2>Members</h2><ul class="admin-list">${people.map((p) => `<li><span>${e(p.email)}</span>
