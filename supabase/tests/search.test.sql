@@ -26,7 +26,7 @@ insert into public.categories (id, name, position) values
   ('a0000000-0000-0000-0000-000000000001', 'Alpha', 10),
   ('c0000000-0000-0000-0000-000000000003', 'Gamma', 12);
 insert into public.member_categories (user_id, category_id, role) values
-  ('00000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'viewer');
+  ('00000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'auditor');
 insert into public.category_fields (id, category_id, label, field_type, position) values
   ('f0000000-0000-0000-0000-0000000000fa', 'a0000000-0000-0000-0000-000000000001', 'Reference', 'text', 0),
   ('f0000000-0000-0000-0000-0000000000fc', 'c0000000-0000-0000-0000-000000000003', 'Reference', 'text', 0);

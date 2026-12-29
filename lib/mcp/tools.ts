@@ -537,7 +537,7 @@ const write = (idempotent: boolean) => ({ readOnlyHint: false, destructiveHint: 
 
 export const definitions: { name: keyof typeof tools; title: string; description: string; input: z.ZodObject; annotations: object }[] = [
   { name: 'list_categories', title: 'List categories', input: schemas.none, annotations: read,
-    description: 'Categories you can see, with your role in each (owner, editor, viewer).' },
+    description: 'Categories you can see, with your role in each (owner, editor, auditor, viewer). Viewers do not see prices or values.' },
   { name: 'list_tags', title: 'List tags', input: schemas.tagsList, annotations: read,
     description: 'Tags on items you can see, with how many items carry each. Optionally for one category.' },
   { name: 'search_collection', title: 'Search the collection', input: schemas.search, annotations: read,

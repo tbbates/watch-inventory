@@ -1,5 +1,5 @@
-import { accuracyWarning, canEdit, dateLabel, displayFieldValue, dueText, signedSeconds, todayAction, todayIn, usedWord, wearStats, escape as e, includedLabels, isImageName, money, showChoices, statusLabels, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
-import type { AccuracyCheck, Attachment, Category, RotationRow, CategoryField, DueRow, Entry, Item, ItemPhoto, ItemValue, Member, Post, Price, ServiceRecord, Tag, Valuation, ValueSummary } from './model.ts';
+import { accuracyWarning, canEdit, canSeeMoney, dateLabel, displayFieldValue, dueText, signedSeconds, todayAction, todayIn, usedWord, wearStats, escape as e, includedLabels, isImageName, money, showChoices, statusLabels, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
+import type { AccuracyCheck, Attachment, Category, RotationRow, CategoryField, DueRow, Entry, Item, ItemPhoto, ItemValue, Member, CategoryRole, Post, Price, ServiceRecord, Tag, Valuation, ValueSummary } from './model.ts';
 import { assistantLink, assistants } from './assistants.ts';
 import type { Assistant } from './assistants.ts';
 import type { InboxPhoto } from './inbox.ts';
@@ -71,7 +71,8 @@ export function privacyPage(member?: Member | null) {
   service records, wear and accuracy logs, tags and blog posts.</p>
   <h2>Who can see it</h2>
   <ul><li>The collection owner sees everything.</li>
-  <li>Invited members see only the categories they are given, as a viewer or an editor.</li>
+  <li>Invited members see only the categories they are given, as a viewer, auditor or editor.
+    Auditors see everything in a category; viewers see everything except purchase prices and values.</li>
   <li>Apps the owner connects (eg: Claude through the Zeit Safe connector) can read the collection, add items, wishlist items,
   journal entries, tags, links and photos, and file photos from the member's inbox. When asked to list inbox photos they receive
   small previews. They cannot delete anything except photos in the member's own inbox.</li>
@@ -641,7 +642,7 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
         <p>Ask your assistant to fill blank details and find photos. Details already set are kept.</p>${ask}</section>` : ''}
     </div>
   </div>${statusSection(`/c/${category.id}/${item.id}/status`, item, editable)}
-  ${valueSection(`/c/${category.id}/${item.id}/valuations`, valuations, purchasePrices(fields, values.map((v) => ({ ...v, item_id: item.id }))).get(item.id), editable)}
+  ${!canSeeMoney(member, category.id) ? '' : valueSection(`/c/${category.id}/${item.id}/valuations`, valuations, purchasePrices(fields, values.map((v) => ({ ...v, item_id: item.id }))).get(item.id), editable)}
   ${wearSection(`/c/${category.id}/${item.id}`, item, wear, editable, category)}
   ${category.tracks_accuracy ? accuracySection(`/c/${category.id}/${item.id}/accuracy`, accuracy, service, editable) : ''}
   ${serviceSection(`/c/${category.id}/${item.id}/service`, item, service, editable, category.tracks_accuracy)}
@@ -653,11 +654,11 @@ export function itemDetail(category: Category, fields: CategoryField[], item: It
 
 // ---- Sharing (per-category roles) ----
 
-export type Person = { user_id?: string; email: string; grants: Record<string, 'editor' | 'viewer'> };
+export type Person = { user_id?: string; email: string; grants: Record<string, CategoryRole> };
 
 function grantSelects(categories: Category[], grants: Record<string, string>) {
   return `<div class="grant-grid">${categories.map((c) => `<label>${e(c.name)}
-    <select name="role_${c.id}">${option('None', 'none', grants[c.id] ?? 'none')}${option('Viewer', 'viewer', grants[c.id] ?? 'none')}${option('Editor', 'editor', grants[c.id] ?? 'none')}</select></label>`).join('')}</div>`;
+    <select name="role_${c.id}">${option('None', 'none', grants[c.id] ?? 'none')}${option('Viewer', 'viewer', grants[c.id] ?? 'none')}${option('Auditor', 'auditor', grants[c.id] ?? 'none')}${option('Editor', 'editor', grants[c.id] ?? 'none')}</select></label>`).join('')}</div>`;
 }
 
 export function sharing(member: Member, people: Person[], invites: Person[], categories: Category[], signup: string, message: string) {

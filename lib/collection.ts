@@ -1,7 +1,7 @@
 import { categoryAttachments, itemAttachments, removeAttachmentFiles } from './attachments.ts';
 import { ensure, html, HttpError, noCache, redirect } from './http.ts';
 import type { Database } from './http.ts';
-import { attachmentDisposition, canEdit, canView, displayFieldValue, dueSoon, heldStatuses, InputError, photoPaths, showStatuses, statusFromForm, itemFromForm, tableColumns, todayIn, uuid, value } from './model.ts';
+import { attachmentDisposition, canEdit, canView, displayFieldValue, dueSoon, heldStatuses, InputError, photoPaths, showStatuses, statusFromForm, itemFromForm, tableColumns, todayIn, uuid, value, visibleFields } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member } from './model.ts';
 import { categoryTags, tagsForItems, visibleTags } from './tags.ts';
 import { itemParts } from './parts.ts';
@@ -103,7 +103,7 @@ export async function allRows<T>(build: () => { range: (from: number, to: number
 export async function categoryExport(db: Database, member: Member, categoryId: string, params: URLSearchParams) {
   const category = await getCategory(db, categoryId);
   requireViewer(member, categoryId);
-  const columns = tableColumns(await getFields(db, categoryId), params);
+  const columns = tableColumns(visibleFields(member, categoryId, await getFields(db, categoryId)), params);
   const items = await allRows<Item>(() => itemQuery(db, categoryId, params));
   const values: ItemValue[] = [];
   for (let i = 0; i < items.length; i += 100) {
@@ -136,7 +136,7 @@ export async function categoryExport(db: Database, member: Member, categoryId: s
 export async function categoryList(db: Database, member: Member, categoryId: string, params: URLSearchParams) {
   const category = await getCategory(db, categoryId);
   requireViewer(member, categoryId);
-  const fields = await getFields(db, categoryId);
+  const fields = visibleFields(member, categoryId, await getFields(db, categoryId));
   const pageNumber = Math.min(1000000, Math.max(1, parseInt(params.get('page') || '', 10) || 1));
   const offset = (pageNumber - 1) * PAGE_SIZE;
   const result = await itemQuery(db, categoryId, params).range(offset, offset + PAGE_SIZE - 1);

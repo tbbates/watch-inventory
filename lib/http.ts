@@ -1,7 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { mfaState } from './model.ts';
-import type { Member } from './model.ts';
+import type { CategoryRole, Member } from './model.ts';
 
 export class HttpError extends Error {
   readonly status: number;
@@ -73,11 +73,11 @@ export async function currentMember(db: Database): Promise<Member | null> {
     .eq('user_id', user.id).maybeSingle();
   if (error) throw new HttpError(503, 'The collection is temporarily unavailable.');
   if (!data) return null;
-  const access: Record<string, 'editor' | 'viewer'> = {};
+  const access: Record<string, CategoryRole> = {};
   if (data.role !== 'owner') {
     const grants = await db.from('member_categories').select('category_id,role').eq('user_id', user.id);
     if (grants.error) throw new HttpError(503, 'The collection is temporarily unavailable.');
-    for (const g of grants.data ?? []) access[g.category_id] = g.role as 'editor' | 'viewer';
+    for (const g of grants.data ?? []) access[g.category_id] = g.role as CategoryRole;
   }
   const { data: aal } = await db.auth.mfa.getAuthenticatorAssuranceLevel();
   const hasAuthenticator = (user.factors ?? []).some((f) => f.status === 'verified');

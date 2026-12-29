@@ -80,8 +80,8 @@ insert into public.members (user_id, email, role) values
   ('00000000-0000-0000-0000-000000000003', 'viewer@example.test', 'member');
 insert into public.member_categories (user_id, category_id, role) values
   ('00000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'editor'),
-  ('00000000-0000-0000-0000-000000000002', 'b0000000-0000-0000-0000-000000000002', 'viewer'),
-  ('00000000-0000-0000-0000-000000000003', 'b0000000-0000-0000-0000-000000000002', 'viewer');
+  ('00000000-0000-0000-0000-000000000002', 'b0000000-0000-0000-0000-000000000002', 'auditor'),
+  ('00000000-0000-0000-0000-000000000003', 'b0000000-0000-0000-0000-000000000002', 'auditor');
 
 -- Tags: one only on Alpha, one only on Gamma, one shared by Alpha and Beta.
 insert into public.tags (id, name, created_by) values

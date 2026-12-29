@@ -1,5 +1,7 @@
 export type Role = 'owner' | 'member';
-export type Member = { user_id: string; email: string; role: Role; access: Record<string, 'editor' | 'viewer'>; mfa?: MfaState };
+// Per-category role. Auditor sees everything; viewer sees everything but money.
+export type CategoryRole = 'editor' | 'auditor' | 'viewer';
+export type Member = { user_id: string; email: string; role: Role; access: Record<string, CategoryRole>; mfa?: MfaState };
 
 // 'challenge': has an authenticator but this session hasn't used it.
 // 'enroll': the owner has no authenticator yet and must add one.
@@ -285,7 +287,7 @@ export type Attachment = {
   id: string; category_id: string | null; item_id: string | null; entry_id: string | null;
   path: string | null; filename: string | null; url: string | null; label: string | null; is_cover: boolean; created_at: string;
 };
-export type Grant = { category_id: string; role: 'editor' | 'viewer' };
+export type Grant = { category_id: string; role: CategoryRole };
 export type Post = {
   id: string; slug: string; title: string; body: string; published_at: string | null;
   discussion_enabled: boolean; item_id?: string | null; image_path: string | null;
@@ -306,7 +308,12 @@ export function value(form: FormData, key: string, limit = 160): string {
 export const uuid = (id: string) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
 
 export const canView = (member: Member, categoryId: string) =>
-  member.role === 'owner' || member.access[categoryId] === 'editor' || member.access[categoryId] === 'viewer';
+  canSeeMoney(member, categoryId) || member.access[categoryId] === 'viewer';
+// Money: purchase prices and valuations. The database enforces this too.
+export const canSeeMoney = (member: Member, categoryId: string) =>
+  member.role === 'owner' || member.access[categoryId] === 'editor' || member.access[categoryId] === 'auditor';
+export const visibleFields = (member: Member, categoryId: string, fields: CategoryField[]) =>
+  canSeeMoney(member, categoryId) ? fields : fields.filter((f) => f.field_type !== 'money');
 export const canEdit = (member: Member, categoryId: string) =>
   member.role === 'owner' || member.access[categoryId] === 'editor';
 
@@ -379,12 +386,12 @@ export function displayFieldValue(field: CategoryField, v: ItemValue | undefined
 // Index an item's values by field id for rendering.
 export const valuesByField = (values: ItemValue[]) => new Map(values.map((v) => [v.field_id, v]));
 
-// Parse a sharing matrix (fields named role_<categoryId> = none|viewer|editor).
+// Parse a sharing matrix (fields named role_<categoryId> = none|viewer|auditor|editor).
 export function grantsFromForm(categoryIds: string[], form: FormData): Grant[] {
   const grants: Grant[] = [];
   for (const id of categoryIds) {
     const role = form.get(`role_${id}`);
-    if (role === 'editor' || role === 'viewer') grants.push({ category_id: id, role });
+    if (role === 'editor' || role === 'auditor' || role === 'viewer') grants.push({ category_id: id, role });
   }
   return grants;
 }
