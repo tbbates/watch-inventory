@@ -51,6 +51,44 @@ test('grantsFromForm keeps only editor/viewer selections', async () => {
   ]);
 });
 
+test('auditor sees money; viewer sees the item but not money', async () => {
+  const { canView, canEdit, canSeeMoney } = await import('../lib/model.ts');
+  const m = { user_id: 'm', email: 'm', role: 'member', access: { A: 'auditor', B: 'viewer', E: 'editor' } } as any;
+  assert.deepEqual(['A', 'B', 'E', 'C'].map((c) => [canView(m, c), canEdit(m, c), canSeeMoney(m, c)]),
+    [[true, false, true], [true, false, false], [true, true, true], [false, false, false]]);
+  assert.equal(canSeeMoney({ ...m, role: 'owner', access: {} }, 'anything'), true);
+});
+
+test('visibleFields drops money fields for viewers only', async () => {
+  const { visibleFields } = await import('../lib/model.ts');
+  const fields = [{ id: 't', field_type: 'text' }, { id: 'p', field_type: 'money' }] as any;
+  const as = (role: string) => visibleFields({ user_id: 'm', email: 'm', role: 'member', access: { A: role } } as any, 'A', fields).map((f) => f.id);
+  assert.deepEqual([as('viewer'), as('auditor')], [['t'], ['t', 'p']]);
+});
+
+test('grantsFromForm keeps auditor selections', async () => {
+  const { grantsFromForm } = await import('../lib/model.ts');
+  const form = new FormData(); form.set('role_A', 'auditor');
+  assert.deepEqual(grantsFromForm(['A'], form), [{ category_id: 'A', role: 'auditor' }]);
+});
+
+test('sharing offers Auditor, Viewer and Editor', async () => {
+  const { sharing } = await import('../lib/views.ts');
+  const owner = { user_id: 'o', email: 'o', role: 'owner', access: {} } as any;
+  const html = sharing(owner, [{ user_id: 'u', email: 'x@y.test', grants: { A: 'auditor' } }], [], [{ id: 'A', name: 'Alpha' } as any], '', '');
+  assert.match(html, /<option value="auditor" selected>Auditor<\/option>/);
+  assert.match(html, /<option value="viewer">Viewer<\/option>/);
+});
+
+test('item page hides the value section from viewers', async () => {
+  const { itemDetail } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'Alpha' } as any;
+  const item = { id: 'i', category_id: 'A', title: 'Sub', status: 'owned' } as any;
+  const as = (role: string) => itemDetail(cat, [], item, [], [], [], [], { user_id: 'm', email: 'm', role: 'member', access: { A: role } } as any);
+  assert.match(as('auditor'), /id="value"/);
+  assert.doesNotMatch(as('viewer'), /id="value"/);
+});
+
 test('HTML output escapes journal text and user-provided attributes', async () => {
   const { escape } = await import('../lib/model.ts');
   assert.equal(escape('<a title="x&y">Bob' + "'s" + '</a>'), '&lt;a title=&quot;x&amp;y&quot;&gt;Bob&#39;s&lt;/a&gt;');
@@ -162,7 +200,7 @@ test('journal entries get an edit form for editors only', async () => {
 });
 
 const owner = { user_id: 'o', email: 'o', role: 'owner', access: {} } as any;
-const member = { user_id: 'm', email: 'm', role: 'member', access: { A: 'viewer' } } as any;
+const member = { user_id: 'm', email: 'm', role: 'member', access: { A: 'auditor' } } as any;
 
 test('page shell has a hamburger that controls the sidebar nav', async () => {
   const { page } = await import('../lib/views.ts');

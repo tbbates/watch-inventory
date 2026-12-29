@@ -1,7 +1,7 @@
 import type { AuthInfo } from '@modelcontextprotocol/server';
 import { databaseForToken } from '../http.ts';
 import type { Database } from '../http.ts';
-import type { Member } from '../model.ts';
+import type { CategoryRole, Member } from '../model.ts';
 
 export type McpAuth = AuthInfo & { extra: { member: Member; userId: string } };
 
@@ -17,7 +17,7 @@ async function memberForToken(db: Database, userId: string): Promise<Member | nu
   } else {
     const grants = await db.from('member_categories').select('category_id,role').eq('user_id', userId);
     if (grants.error) return null;
-    for (const g of grants.data ?? []) access[g.category_id] = g.role as 'editor' | 'viewer';
+    for (const g of grants.data ?? []) access[g.category_id] = g.role as CategoryRole;
   }
   return { user_id: data.user_id, email: data.email, role: data.role as Member['role'], access, mfa: 'ok' };
 }

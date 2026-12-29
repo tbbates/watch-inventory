@@ -1,7 +1,7 @@
 import { ensure, homeUrl, html, HttpError, redirect, requireOwner } from './http.ts';
 import type { Database } from './http.ts';
 import { grantsFromForm, InputError, uuid, value } from './model.ts';
-import type { Category, Member } from './model.ts';
+import type { Category, CategoryRole, Member } from './model.ts';
 import { page, sharing } from './views.ts';
 import type { Person } from './views.ts';
 
@@ -19,16 +19,16 @@ export async function sharingGet(db: Database, member: Member, request: Request,
     db.from('invite_categories').select('email,category_id,role'),
     categoryIds(db),
   ]);
-  const grantsByUser = new Map<string, Record<string, 'editor' | 'viewer'>>();
+  const grantsByUser = new Map<string, Record<string, CategoryRole>>();
   for (const g of ensure(memberGrants) ?? []) {
     const map = grantsByUser.get(g.user_id) ?? {};
-    map[g.category_id] = g.role as 'editor' | 'viewer';
+    map[g.category_id] = g.role as CategoryRole;
     grantsByUser.set(g.user_id, map);
   }
-  const grantsByEmail = new Map<string, Record<string, 'editor' | 'viewer'>>();
+  const grantsByEmail = new Map<string, Record<string, CategoryRole>>();
   for (const g of ensure(inviteGrants) ?? []) {
     const map = grantsByEmail.get(g.email) ?? {};
-    map[g.category_id] = g.role as 'editor' | 'viewer';
+    map[g.category_id] = g.role as CategoryRole;
     grantsByEmail.set(g.email, map);
   }
   const people: Person[] = (ensure(members) as { user_id: string; email: string }[]).map((m) => ({
