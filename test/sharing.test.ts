@@ -16,13 +16,13 @@ const owner = { user_id: 'o', email: 'owner@example.test', role: 'owner', access
 const db = fakeDb({ categories: { data: [{ id: 'A', name: 'Watches <1>' }, { id: 'B', name: 'Rings' }] } });
 const inviteForm = () => { const f = new FormData(); f.set('email', 'New@Example.test'); f.set('role_A', 'viewer'); return f; };
 
-test('an invitation emails the recipient from safe@zeitsafe.com', async () => {
+test('an invitation emails the recipient, sent from MAIL_FROM', async () => {
   const { sharingPost } = await import('../lib/sharing.ts');
   const sent: Mail[] = [];
   const res = await sharingPost(db, owner, ['sharing', 'invite'], inviteForm(), 'https://zeitsafe.test', async (m) => { sent.push(m); });
   assert.match(res.headers.get('location')!, /message=Invitation\+emailed\+to\+new%40example\.test/);
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].from, 'Zeit Safe <safe@zeitsafe.com>');
+  assert.ok(!('from' in sent[0]), 'no sender override; smtpSender uses MAIL_FROM');
   assert.equal(sent[0].to, 'new@example.test');
   assert.match(sent[0].text, /owner@example\.test invited you/);
   assert.match(sent[0].text, /https:\/\/zeitsafe\.test\/accept-invite/);

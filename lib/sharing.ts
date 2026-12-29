@@ -12,12 +12,10 @@ async function categoryIds(db: Database) {
   return categories;
 }
 
-const INVITE_FROM = 'Zeit Safe <safe@zeitsafe.com>';
-
 function inviteMail(from: string, to: string, link: string, categories: string[]): Mail {
   const what = categories.join(', ');
   return {
-    from: INVITE_FROM, to, subject: 'You are invited to a Zeit Safe collection',
+    to, subject: 'You are invited to a Zeit Safe collection',
     text: `${from} invited you to their Zeit Safe collection (${what}).\n\n`
       + `Sign up with this email address (${to}) here:\n${link}\n`,
     html: `<p>${e(from)} invited you to their Zeit Safe collection (${e(what)}).</p>`
