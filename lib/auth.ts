@@ -2,7 +2,7 @@ import type { EmailOtpType } from '@supabase/supabase-js';
 import { currentMember, database, homeUrl, html, HttpError, redirect } from './http.ts';
 import type { Database } from './http.ts';
 import { InputError, mfaState, safeNext, uuid, value } from './model.ts';
-import { authPage, mfaChallenge, mfaEnroll, mfaSettings, page } from './views.ts';
+import { authPage, confirmPage, mfaChallenge, mfaEnroll, mfaSettings, page } from './views.ts';
 
 const forms = new Set(['/sign-in', '/accept-invite', '/forgot-password', '/new-password']);
 
@@ -100,14 +100,20 @@ export async function authGet(request: Request, url: URL) {
       safeNext(url.searchParams.get('next'))));
   }
   if (url.pathname !== '/auth/confirm') return null;
-  const db = await database();
-  const type = url.searchParams.get('type') as EmailOtpType | null;
+  const type = url.searchParams.get('type') ?? '';
   const hash = url.searchParams.get('token_hash');
-  const code = url.searchParams.get('code');
   const recovery = type === 'recovery' || url.searchParams.get('recovery') === '1';
-  const result = hash && type && ['signup', 'email', 'invite', 'recovery'].includes(type)
-    ? await db.auth.verifyOtp({ type, token_hash: hash })
-    : code ? await db.auth.exchangeCodeForSession(code) : null;
+  // Email link scanners open links before the person does. Spend the
+  // one-time token only on the form post, which scanners do not send.
+  if (hash && otpTypes.has(type)) return html(confirmPage(hash, type, recovery));
+  const code = url.searchParams.get('code');
+  const db = await database();
+  return finishConfirm(db, code ? await db.auth.exchangeCodeForSession(code) : null, recovery);
+}
+
+const otpTypes = new Set(['signup', 'email', 'invite', 'recovery']);
+
+async function finishConfirm(db: Awaited<ReturnType<typeof database>>, result: { error: unknown } | null, recovery: boolean) {
   if (!result || result.error) return formRedirect('/sign-in', 'The link expired or has already been used.');
   if (recovery) return redirect('/new-password');
   return claimAccess(db);
@@ -122,6 +128,12 @@ export async function authPost(request: Request, path: string, form: FormData) {
   const redirectTo = `${homeUrl(request)}/auth/confirm`;
 
   switch (path) {
+    case '/auth/confirm': {
+      const type = value(form, 'type', 20);
+      const hash = value(form, 'token_hash', 200);
+      const result = hash && otpTypes.has(type) ? await db.auth.verifyOtp({ type: type as EmailOtpType, token_hash: hash }) : null;
+      return finishConfirm(db, result, type === 'recovery' || value(form, 'recovery', 1) === '1');
+    }
     case '/auth/sign-in': {
       const next = safeNext(value(form, 'next', 2000));
       const { error } = await db.auth.signInWithPassword({ email, password });
