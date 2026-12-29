@@ -4,6 +4,7 @@ import type { Database } from './http.ts';
 import { attachmentDisposition, canEdit, canView, displayFieldValue, dueSoon, heldStatuses, InputError, photoPaths, showStatuses, statusFromForm, itemFromForm, tableColumns, todayIn, uuid, value } from './model.ts';
 import type { Attachment, Category, CategoryField, Entry, Item, ItemPhoto, ItemValue, Member } from './model.ts';
 import { categoryTags, tagsForItems, visibleTags } from './tags.ts';
+import { itemParts } from './parts.ts';
 import { collectionTotals, itemValuations } from './valuations.ts';
 import { serviceRecords } from './service.ts';
 import { assistantFor } from './assistant-settings.ts';
@@ -169,7 +170,7 @@ export async function itemGet(db: Database, member: Member, categoryId: string, 
   }
   requireViewer(member, categoryId);
   const item = await getItem(db, id, categoryId);
-  const [values, photos, entries, attachments, tags, allTags, valuations, service, wear, accuracy] = await Promise.all([
+  const [values, photos, entries, attachments, tags, allTags, valuations, service, wear, accuracy, parts] = await Promise.all([
     getValues(db, id),
     db.from('item_photos').select('*').eq('item_id', id).order('is_cover', { ascending: false }).order('created_at'),
     getEntries(db, id),
@@ -180,13 +181,14 @@ export async function itemGet(db: Database, member: Member, categoryId: string, 
     serviceRecords(db, id),
     itemWear(db, id),
     category.tracks_accuracy ? itemAccuracy(db, id) : Promise.resolve([]),
+    itemParts(db, member, item),
   ]);
   const itemValues = ensure(values) as ItemValue[];
   const ask = canEdit(member, categoryId)
     ? askButtons(await assistantFor(db, member.user_id), itemUpdatePrompt(category.name, item, fields, itemValues)) : '';
   return html(page(item.title, itemDetail(category, fields, item, itemValues,
     ensure(photos) as ItemPhoto[], ensure(entries) as Entry[], ensure(attachments) as Attachment[], member,
-    url.searchParams.get('message')?.slice(0, 240), tags.get(id) ?? [], allTags, valuations, service, wear, accuracy, ask), member));
+    url.searchParams.get('message')?.slice(0, 240), tags.get(id) ?? [], allTags, valuations, service, wear, accuracy, ask, parts), member));
 }
 
 export async function itemPost(db: Database, member: Member, categoryId: string, id: string, action: string, form: FormData, request: Request, entryId?: string) {

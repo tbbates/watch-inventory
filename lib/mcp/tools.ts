@@ -101,6 +101,7 @@ export const schemas = {
       .describe('Details whose value should come from the dropped item, by label as get_item shows them, plus "title" or "status". Others keep the kept item\'s value; empty ones are filled from the dropped item.'),
   }),
   fill: z.object({ item_id: uuid, fields: z.array(fieldEntry).min(1).max(50) }),
+  part: z.object({ setup_id: uuid.describe('The setup, eg: a rod and reel combo item'), part_id: uuid.describe('The item that goes in it') }),
 };
 
 export const appendFits = (current: string, addition: string) => current.length + 2 + addition.length <= MAX_ENTRY;
@@ -393,6 +394,16 @@ export const tools = {
     return { item_id, tags: now.get(item_id) ?? [], new_tags: rows.filter((r) => r.created).map((r) => r.name) };
   },
 
+  async add_item_part(ctx: Ctx, { setup_id, part_id }: z.infer<typeof schemas.part>) {
+    const setup = await itemRow(ctx.db, setup_id);
+    if (!canEdit(ctx.member, setup.category_id)) throw new ToolError('You have read-only access to this category.');
+    const part = await itemRow(ctx.db, part_id);
+    const { error } = await ctx.db.from('item_parts').insert({ setup_id, part_id });
+    if (error?.code === '23514') throw new ToolError('An item cannot be a part of itself.');
+    if (error && error.code !== '23505') check({ data: null, error }, 'this setup');
+    return { setup: setup.title, part: part.title, link: `${ctx.origin}/c/${setup.category_id}/${setup_id}#parts` };
+  },
+
   async add_journal_link(ctx: Ctx, { entry_id, url, label }: z.infer<typeof schemas.link>) {
     const entry = await entryRow(ctx.db, entry_id);
     const row = check(await ctx.db.from('attachments').insert({ item_id: entry.item_id, entry_id, url, label: label ?? null })
@@ -552,6 +563,10 @@ export const definitions: { name: keyof typeof tools; title: string; description
       + 'With a source, repeating the call adds nothing.' },
   { name: 'add_item_tags', title: 'Tag an item', input: schemas.tags, annotations: write(true),
     description: 'Add up to 10 tags to an item. Existing tags are reused, matching names without regard to case. Tags cannot be removed or renamed here.' },
+  { name: 'add_item_part', title: 'Add a part to a setup', input: schemas.part, annotations: write(true),
+    description: 'Link an item as a part of a setup item (eg: a reel in a rod and reel combo). The setup is an ordinary item, '
+      + 'often in a Setups category; parts may come from any category and sit in several setups. Adding an existing part does nothing. '
+      + 'Parts cannot be removed here.' },
   { name: 'add_journal_link', title: 'Add a link to an entry', input: schemas.link, annotations: write(false),
     description: 'Attach an http or https link, with an optional label, to a journal entry.' },
   { name: 'collection_profile', title: 'Profile a category', input: schemas.profile, annotations: read,
@@ -576,7 +591,7 @@ export const definitions: { name: keyof typeof tools; title: string; description
   { name: 'delete_inbox_photos', title: 'Delete inbox photos', input: schemas.deletePhotos, annotations: destructive,
     description: 'Permanently delete photos from the inbox. Only when the owner asks.' },
   { name: 'merge_items', title: 'Merge two items', input: schemas.merge, annotations: { ...destructive, idempotentHint: false },
-    description: 'Merge a duplicate into another item in the same category: photos, journal, attachments, tags, values, service, '
+    description: 'Merge a duplicate into another item in the same category: photos, journal, attachments, tags, setup parts, values, service, '
       + 'accuracy checks and wear move to the kept item, then the duplicate is deleted. Cannot be undone; show both items '
       + 'with get_item and get a go-ahead first.' },
   { name: 'fill_item_fields', title: 'Fill blank details', input: schemas.fill, annotations: write(true),

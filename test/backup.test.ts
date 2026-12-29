@@ -15,6 +15,7 @@ const fixtures: Record<string, Record<string, unknown>[]> = {
   item_valuations: [{ id: 'v1', item_id: item, amount: '4200.00', currency: 'USD', as_of: '2026-06-01', source: 'appraisal', note: null }],
   tags: [{ id: 't1', name: 'Serviced', created_by: 'u1' }],
   item_tags: [{ item_id: item, tag_id: 't1' }],
+  item_parts: [{ setup_id: 'i2', part_id: item }],
   item_photos: [{ id: 'p1', item_id: item, path: `${item}/bbbbbbbb-0000-0000-0000-000000000001.jpg`, filename: 'a.jpg', is_cover: true,
     thumb_path: `${item}/bbbbbbbb-0000-0000-0000-000000000002.webp` }],
   journal_entries: [{ id: 'e1', item_id: item, body: 'Serviced' }],
@@ -66,6 +67,7 @@ test('export ZIP holds every table and stored file, and backupObjects finds them
   assert.deepEqual(manifest.tags, fixtures.tags);
   assert.deepEqual(manifest.journal_sources, fixtures.journal_sources);
   assert.deepEqual(manifest.item_tags, fixtures.item_tags);
+  assert.deepEqual(manifest.item_parts, fixtures.item_parts);
   assert.deepEqual(manifest.valuations, fixtures.item_valuations);
   assert.deepEqual(manifest.service, fixtures.service_records);
   assert.deepEqual(manifest.wear, fixtures.wear_log);

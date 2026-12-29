@@ -42,6 +42,7 @@ returns jsonb language sql as $$
     'accuracy', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.accuracy_checks t),
     'tags', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.tags t),
     'item_tags', (select coalesce(jsonb_agg(to_jsonb(t) order by item_id, tag_id), '[]') from public.item_tags t),
+    'item_parts', (select coalesce(jsonb_agg(to_jsonb(t) order by setup_id, part_id), '[]') from public.item_parts t),
     'photos', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.item_photos t),
     'journal', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.journal_entries t),
     'journal_sources', (select coalesce(jsonb_agg(to_jsonb(t) order by id), '[]') from public.journal_sources t),
@@ -69,7 +70,11 @@ insert into public.category_fields (id, category_id, label, field_type, options,
 insert into public.items (id, category_id, title, created_at, next_service_due, warranty_ends,
   status, acquired_from, departed_to, departed_on, included) values
   ('10000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-000000000001', 'Alpha item', '2026-01-02T03:04:05Z',
-   '2027-05-01', '2028-06-01', 'loaned', 'Dealer', 'Friend', '2026-11-01', array['box', 'service_cards']);
+   '2027-05-01', '2028-06-01', 'loaned', 'Dealer', 'Friend', '2026-11-01', array['box', 'service_cards']),
+  ('10000000-0000-0000-0000-0000000000a2', 'a0000000-0000-0000-0000-000000000001', 'Alpha setup', '2026-01-03T03:04:05Z',
+   null, null, 'owned', null, null, null, '{}');
+insert into public.item_parts (setup_id, part_id, created_at) values
+  ('10000000-0000-0000-0000-0000000000a2', '10000000-0000-0000-0000-0000000000a1', '2026-01-04T00:00:00Z');
 insert into public.wear_log (item_id, worn_on, created_by, created_at) values
   ('10000000-0000-0000-0000-0000000000a1', '2026-12-01', '00000000-0000-0000-0000-000000000002', '2026-12-01T20:00:00Z');
 insert into public.accuracy_checks (id, item_id, checked_on, seconds_per_day, note, created_by, created_at) values
@@ -146,7 +151,8 @@ select pg_temp.check((select (r ->> 'tags')::int = 1 and (r ->> 'item_tags')::in
 select pg_temp.check((select (r ->> 'valuations')::int = 1 from dry), 'dry run counts valuations');
 select pg_temp.check((select (r ->> 'service')::int = 1 from dry), 'dry run counts service records');
 select pg_temp.check((select (r ->> 'wear')::int = 1 and (r ->> 'accuracy')::int = 1 from dry), 'dry run counts wear and accuracy');
-select pg_temp.check((select (r ->> 'items')::int = 1 and (r ->> 'attachments')::int = 2 and (r ->> 'journal')::int = 1
+select pg_temp.check((select (r ->> 'item_parts')::int = 1 from dry), 'dry run counts item parts');
+select pg_temp.check((select (r ->> 'items')::int = 2 and (r ->> 'attachments')::int = 2 and (r ->> 'journal')::int = 1
   and (r ->> 'grants_restored')::int = 1 and (r ->> 'grants_as_invites')::int = 1 from dry), 'dry run counts');
 select pg_temp.check((select r -> 'removed_categories' = '["Seeded"]' from dry), 'dry run lists replaced categories');
 select pg_temp.check((select array_agg(name) from public.categories) = array['Seeded'], 'dry run changes nothing');
