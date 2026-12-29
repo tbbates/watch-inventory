@@ -39,12 +39,12 @@ export function page(title: string, content: string, member?: Member | null, set
 <a class="wordmark" href="/">Zeit Safe</a>
 ${member ? '<form class="site-search" action="/search" role="search"><input type="search" name="q" aria-label="Search the collection" placeholder="Search" maxlength="200"></form>' : ''}</header>
 <div class="shell"><aside id="sidebar" class="sidebar"><nav aria-label="Main navigation">
-${member ? '<a href="/">Collection</a><a href="/rotation">Rotation</a>' : ''}<a href="/blog">Blog</a>
+${member ? '<a href="/">Collection</a>' : ''}<a href="/blog">Blog</a>
 ${member ? '<a href="/categories">Categories</a>' : ''}
 ${member?.sharers?.length ? `<details class="shared"><summary>Shared with me</summary>${member.sharers
   .map((s) => `<a href="/shared/${e(s.user_id)}">${e(s.email)}</a>`).join('')}</details>` : ''}
 ${member?.role === 'owner' ? '<a href="/accounts">Accounts</a>' : ''}
-${member ? `<details class="settings"${settingsOpen ? ' open' : ''}><summary>Settings</summary><a href="/photos">Photos</a><a href="/report">Insurance report</a><a href="/tags">Tags</a>
+${member ? `<details class="settings"${settingsOpen ? ' open' : ''}><summary>Settings</summary><a href="/rotation">Rotation</a><a href="/photos">Photos</a><a href="/report">Insurance report</a><a href="/tags">Tags</a>
 <a href="/sharing">Sharing</a><a href="/mfa">Two-factor</a>
 <a href="/assistant">Assistant</a>
 <form action="/auth/sign-out" method="post"><button>Sign out</button></form></details>` : '<a href="/sign-in">Sign in</a>'}

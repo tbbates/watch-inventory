@@ -616,8 +616,8 @@ test('sidebar groups tags, sharing, two-factor and sign out under Settings', asy
   const nav = (m: unknown) => page('T', '', m as never).match(/<nav aria-label="Main navigation">([\s\S]*?)<\/nav>/)![1];
   const [main, settings] = nav(owner).split('<details class="settings">');
   assert.match(main, /href="\/">Collection[\s\S]*href="\/blog"[\s\S]*href="\/categories"/);
-  assert.doesNotMatch(main, /\/tags|\/sharing|\/mfa|sign-out/);
-  assert.match(settings, /<summary>Settings<\/summary>[\s\S]*href="\/tags"[\s\S]*href="\/sharing"[\s\S]*href="\/mfa"[\s\S]*action="\/auth\/sign-out"/);
+  assert.doesNotMatch(main, /\/rotation|\/tags|\/sharing|\/mfa|sign-out/);
+  assert.match(settings, /<summary>Settings<\/summary>[\s\S]*href="\/rotation">Rotation[\s\S]*href="\/tags"[\s\S]*href="\/sharing"[\s\S]*href="\/mfa"[\s\S]*action="\/auth\/sign-out"/);
   assert.match(nav(member), /href="\/categories"[\s\S]*<details class="settings">[\s\S]*href="\/tags"[\s\S]*href="\/sharing"[\s\S]*href="\/mfa"/);
   assert.match(nav(owner), /href="\/accounts">Accounts/);
   assert.doesNotMatch(nav(member), /\/accounts|Shared with me/);
@@ -917,4 +917,38 @@ test('a shared collection page names its owner and offers no new category', asyn
   assert.match(shared, /<h1>Shared by &lt;ann&gt;<\/h1>/);
   assert.doesNotMatch(shared, /categories\/new/);
   assert.match(categoryGrid(member, []), /href="\/categories\/new"/, 'everyone can start a collection');
+});
+
+// Filters rows by eq/in like PostgREST; enough for rotationGet.
+function tableDb(tables: Record<string, Record<string, unknown>[]>) {
+  return {
+    from(table: string) {
+      let rows = tables[table] ?? [];
+      const q = {
+        select: () => q, order: () => q,
+        eq: (c: string, v: unknown) => { rows = rows.filter((r) => r[c] === v); return q; },
+        in: (c: string, v: unknown[]) => { rows = rows.filter((r) => v.includes(r[c])); return q; },
+        range: async () => ({ data: rows, error: null }),
+        then: (done: (r: unknown) => unknown) => done({ data: rows, error: null }),
+      };
+      return q;
+    },
+  } as never;
+}
+
+test('rotation lists only the member\'s own items, under Settings', async () => {
+  const { rotationGet } = await import('../lib/wear.ts');
+  const db = tableDb({
+    categories: [{ id: 'A', name: 'Mine', owner_id: 'm' }, { id: 'b0000000-0000-0000-0000-000000000002', name: 'Shared', owner_id: 'x' }],
+    items: [{ id: 'i1', title: 'Own watch', category_id: 'A', status: 'owned' },
+      { id: 'i2', title: 'Shared watch', category_id: 'b0000000-0000-0000-0000-000000000002', status: 'owned' }],
+    wear_log: [], accuracy_checks: [],
+  });
+  const me = { user_id: 'm', email: 'm', role: 'member', access: { A: 'owner', 'b0000000-0000-0000-0000-000000000002': 'editor' } } as never;
+  const html = await (await rotationGet(db, me, new URL('http://x/rotation'))).text();
+  assert.match(html, /Own watch/);
+  assert.doesNotMatch(html, /Shared watch|>Shared</);
+  assert.match(html, /<details class="settings" open>/);
+  const other = await (await rotationGet(db, me, new URL('http://x/rotation?c=b0000000-0000-0000-0000-000000000002'))).text();
+  assert.doesNotMatch(other, /Shared watch/, 'a shared category in ?c= shows nothing');
 });
