@@ -1,7 +1,7 @@
 import nodemailer from 'nodemailer';
 import { HttpError } from './http.ts';
 
-export type Mail = { to: string; subject: string; text: string; html: string; from?: string };
+export type Mail = { to: string; subject: string; text: string; html: string };
 export type Send = (mail: Mail) => Promise<void>;
 
 // SMTP from env (Proton: smtp.protonmail.ch, 587, an SMTP token as the password).
