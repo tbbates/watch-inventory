@@ -390,3 +390,34 @@ document.addEventListener('click', async (event) => {
     button.textContent = 'Copy failed';
   }
 });
+
+// Item pages: reload when the content changed elsewhere (eg: an assistant), unless mid-edit.
+const LIVE_SECONDS = 15;
+const liveMarker = document.querySelector('[data-live]');
+function editing() {
+  const active = document.activeElement;
+  if (active?.matches('input, textarea, select')) return true;
+  return [...document.querySelectorAll('input, textarea, select')].some((el) =>
+    el.type === 'checkbox' || el.type === 'radio' ? el.checked !== el.defaultChecked
+    : el.tagName === 'SELECT' ? [...el.options].some((o) => o.selected !== o.defaultSelected)
+    : el.type !== 'file' && el.value !== el.defaultValue);
+}
+let liveBusy = false;
+async function checkLive() {
+  if (liveBusy || document.visibilityState !== 'visible' || editing()) return;
+  liveBusy = true;
+  try {
+    const response = await fetch(location.href, { cache: 'no-store', credentials: 'same-origin' });
+    const stamp = response.ok && /data-live="([0-9a-f]+)"/.exec(await response.text())?.[1];
+    if (stamp && stamp !== liveMarker.dataset.live && !editing()) location.reload();
+  } catch {
+    // Offline or signed out: try again next tick.
+  } finally {
+    liveBusy = false;
+  }
+}
+if (liveMarker) {
+  setInterval(checkLive, LIVE_SECONDS * 1000);
+  window.addEventListener('focus', checkLive);
+  document.addEventListener('visibilitychange', checkLive);
+}

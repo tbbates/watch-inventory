@@ -849,3 +849,10 @@ test('tables sort by column: header buttons, raw sort keys on formatted cells', 
   const grid = categoryGrid(member, [cat], { byCategory: new Map([['A', summary]]), overall: summary } as any);
   assert.match(grid, /data-sort>Current value<\/button>[\s\S]*<td data-sort="2500">/);
 });
+
+test('liveStamp is stable for the same page and changes with content', async () => {
+  const { liveStamp } = await import('../lib/views.ts');
+  assert.equal(liveStamp('<p>a</p>'), liveStamp('<p>a</p>'));
+  assert.notEqual(liveStamp('<p>a</p>'), liveStamp('<p>b</p>'));
+  assert.match(liveStamp('<p>a</p>'), /^<span hidden data-live="[0-9a-f]{16}"><\/span>$/);
+});

@@ -10,7 +10,7 @@ import { serviceRecords } from './service.ts';
 import { assistantFor } from './assistant-settings.ts';
 import { itemUpdatePrompt, suggestPromptText } from './assistants.ts';
 import { accuracyAlerts, itemAccuracy, itemWear } from './wear.ts';
-import { askButtons, categoryGrid, itemDetail, itemForm, itemJournal, itemList, page, suggestSection } from './views.ts';
+import { askButtons, categoryGrid, itemDetail, itemForm, itemJournal, itemList, liveStamp, page, suggestSection } from './views.ts';
 import { xlsx } from './xlsx.ts';
 import type { Cell } from './xlsx.ts';
 
@@ -186,9 +186,10 @@ export async function itemGet(db: Database, member: Member, categoryId: string, 
   const itemValues = ensure(values) as ItemValue[];
   const ask = canEdit(member, categoryId)
     ? askButtons(await assistantFor(db, member.user_id), itemUpdatePrompt(category.name, item, fields, itemValues)) : '';
-  return html(page(item.title, itemDetail(category, fields, item, itemValues,
+  const body = itemDetail(category, fields, item, itemValues,
     ensure(photos) as ItemPhoto[], ensure(entries) as Entry[], ensure(attachments) as Attachment[], member,
-    url.searchParams.get('message')?.slice(0, 240), tags.get(id) ?? [], allTags, valuations, service, wear, accuracy, ask, parts), member));
+    url.searchParams.get('message')?.slice(0, 240), tags.get(id) ?? [], allTags, valuations, service, wear, accuracy, ask, parts);
+  return html(page(item.title, body + liveStamp(body), member));
 }
 
 export async function itemPost(db: Database, member: Member, categoryId: string, id: string, action: string, form: FormData, request: Request, entryId?: string) {
