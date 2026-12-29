@@ -79,20 +79,17 @@ export async function accuracyAlerts(db: Database): Promise<AccuracyAlert[]> {
   return items.map((item) => ({ item, average: averages.get(item.id)! })).sort((a, b) => a.item.title.localeCompare(b.item.title));
 }
 
-// GET /rotation?c=<category>: owned items, longest unworn first.
+// GET /rotation?c=<category>: owned items in the member's own collection, longest unworn first.
 export async function rotationGet(db: Database, member: Member, url: URL) {
+  const cats = (ensure(await db.from('categories').select('*').eq('owner_id', member.user_id).order('position')) ?? []) as Category[];
   const c = url.searchParams.get('c') ?? '';
-  const selected = uuid(c) ? c : '';
-  const [categories, items, wear, checks] = await Promise.all([
-    db.from('categories').select('*').order('position'),
-    allRows<Item>(() => {
-      const q = db.from('items').select('id, title, category_id, created_at').eq('status', 'owned');
-      return (selected ? q.eq('category_id', selected) : q).order('id');
-    }),
+  const selected = cats.some((cat) => cat.id === c) ? c : '';
+  const [items, wear, checks] = await Promise.all([
+    allRows<Item>(() => db.from('items').select('id, title, category_id, created_at').eq('status', 'owned')
+      .in('category_id', selected ? [selected] : cats.map((cat) => cat.id)).order('id')),
     allRows<{ item_id: string; worn_on: string }>(() => db.from('wear_log').select('item_id, worn_on').order('item_id').order('worn_on')),
     checksByItem(db),
   ]);
-  const cats = (ensure(categories) ?? []) as Category[];
   const tracked = new Set(cats.filter((cat) => cat.tracks_accuracy).map((cat) => cat.id));
   const byItem = new Map<string, string[]>();
   for (const w of wear) {
@@ -101,5 +98,5 @@ export async function rotationGet(db: Database, member: Member, url: URL) {
   }
   const latest = new Map(items.filter((i) => tracked.has(i.category_id) && checks.has(i.id))
     .map((i) => [i.id, Number(checks.get(i.id)![0].seconds_per_day)]));
-  return html(page('Rotation', rotationPage(rotationRows(items, byItem, latest, todayIn()), cats, selected, member), member));
+  return html(page('Rotation', rotationPage(rotationRows(items, byItem, latest, todayIn()), cats, selected, member), member, true));
 }
