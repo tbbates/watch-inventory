@@ -25,7 +25,7 @@ insert into public.members (user_id, email, role) values
   ('00000000-0000-0000-0000-000000000002', 'auditor@example.test', 'member'),
   ('00000000-0000-0000-0000-000000000003', 'viewer@example.test', 'member');
 
-insert into public.categories (id, name, position) values ('a0000000-0000-0000-0000-000000000001', 'Alpha', 0);
+insert into public.categories (owner_id, id, name, position) values ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Alpha', 0);
 insert into public.category_fields (id, category_id, label, field_type, position) values
   ('f0000000-0000-0000-0000-0000000000a1', 'a0000000-0000-0000-0000-000000000001', 'model', 'text', 0),
   ('f0000000-0000-0000-0000-0000000000a2', 'a0000000-0000-0000-0000-000000000001', 'purchase_price', 'money', 1);
@@ -40,9 +40,9 @@ insert into public.item_valuations (item_id, amount, currency, as_of, source, no
 insert into public.member_categories (user_id, category_id, role) values
   ('00000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'auditor'),
   ('00000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000001', 'viewer');
-insert into public.collection_invites (email) values ('invited@example.test');
-insert into public.invite_categories (email, category_id, role) values
-  ('invited@example.test', 'a0000000-0000-0000-0000-000000000001', 'auditor');
+insert into public.collection_invites (invited_by, email) values ('00000000-0000-0000-0000-000000000001', 'invited@example.test');
+insert into public.invite_categories (invited_by, email, category_id, role) values
+  ('00000000-0000-0000-0000-000000000001', 'invited@example.test', 'a0000000-0000-0000-0000-000000000001', 'auditor');
 
 set local role authenticated;
 

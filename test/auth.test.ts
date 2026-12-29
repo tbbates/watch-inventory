@@ -20,3 +20,10 @@ test('an unknown link type gets no form', async () => {
   const res = await authGet(new Request(url), url).catch(() => null);
   assert.doesNotMatch(await res?.text() ?? '', /token_hash/);
 });
+
+test('a disabled account is told so at sign-in', async () => {
+  const { signInError } = await import('../lib/auth.ts');
+  assert.equal(signInError('user_banned'), 'This account is disabled.');
+  assert.equal(signInError('invalid_credentials'), 'Sign-in failed. Check your email and password.');
+  assert.equal(signInError(undefined), 'Sign-in failed. Check your email and password.');
+});

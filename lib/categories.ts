@@ -1,5 +1,5 @@
 import { removeAttachmentFiles } from './attachments.ts';
-import { ensure, html, HttpError, redirect, requireOwner } from './http.ts';
+import { ensure, html, HttpError, redirect, requireCategoryOwner } from './http.ts';
 import type { Database } from './http.ts';
 import { InputError, uuid, value } from './model.ts';
 import type { Category, CategoryField, FieldType, Member } from './model.ts';
@@ -18,30 +18,31 @@ async function getFields(db: Database, categoryId: string) {
 }
 
 export async function categoriesGet(db: Database, member: Member, parts: string[], url: URL) {
-  requireOwner(member);
   const [, id] = parts;
   if (!id) {
-    const categories = (ensure(await db.from('categories').select('*').order('position')) ?? []) as Category[];
+    const categories = (ensure(await db.from('categories').select('*').eq('owner_id', member.user_id).order('position')) ?? []) as Category[];
     return html(page('Manage categories', categoryManage(categories), member));
   }
   if (id === 'new') return html(page('New category', categoryEditor(), member));
   if (!uuid(id)) throw new HttpError(404, 'This category could not be found.');
+  requireCategoryOwner(member, id);
   const [category, fields] = await Promise.all([getCategory(db, id), getFields(db, id)]);
   return html(page(`Edit ${category.name}`, categoryEditor(category, fields, url.searchParams.get('message')?.slice(0, 240) || ''), member));
 }
 
 export async function categoriesPost(db: Database, member: Member, parts: string[], form: FormData) {
-  requireOwner(member);
   const [, id, action, fieldId, fieldAction] = parts;
 
   if (id === 'new') {
     const name = value(form, 'name', 80);
     if (!name) throw new InputError('Enter a category name.');
-    const max = ensure(await db.from('categories').select('position').order('position', { ascending: false }).limit(1).maybeSingle());
+    const max = ensure(await db.from('categories').select('position').eq('owner_id', member.user_id)
+      .order('position', { ascending: false }).limit(1).maybeSingle());
     const created = ensure(await db.from('categories').insert({ name, position: (max?.position ?? -1) + 1 }).select('id').single())!;
     return redirect(`/categories/${created.id}?message=Category+created.+Add+its+fields.`);
   }
   if (!uuid(id)) throw new HttpError(404, 'This category could not be found.');
+  requireCategoryOwner(member, id);
   const category = await getCategory(db, id);
 
   if (!action) {

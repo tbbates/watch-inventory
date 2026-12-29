@@ -13,7 +13,7 @@ function allowed(member: Member | null) {
   return member;
 }
 
-// Owner rights through the app's token need this record; see is_owner() in the mcp_journal migration.
+// Owner rights through the app's token need this record; see session_ok() in the multi_collection migration.
 async function recordApproval(db: Database, clientId: string) {
   const { error } = await db.rpc('record_oauth_approval', { p_client_id: clientId });
   if (error) throw new HttpError(403, 'Finish two-factor sign-in, then start again from the app.');

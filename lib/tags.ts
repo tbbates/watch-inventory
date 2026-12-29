@@ -1,5 +1,5 @@
 import { getItem, requireEditor } from './collection.ts';
-import { ensure, html, HttpError, redirect, requireOwner } from './http.ts';
+import { ensure, html, HttpError, redirect } from './http.ts';
 import type { Database } from './http.ts';
 import { InputError, uuid, value } from './model.ts';
 import type { Member, Tag } from './model.ts';
@@ -57,7 +57,7 @@ export async function itemTagPost(db: Database, member: Member, categoryId: stri
 }
 
 async function getTag(db: Database, id: string) {
-  const tag = ensure(await db.from('tags').select('id, name').eq('id', id).maybeSingle()) as Tag | null;
+  const tag = ensure(await db.from('tags').select('id, name, owner_id').eq('id', id).maybeSingle()) as Tag | null;
   if (!tag) throw new HttpError(404, 'This tag could not be found.');
   return tag;
 }
@@ -77,15 +77,15 @@ export async function tagsGet(db: Database, member: Member, id: string | undefin
     unknown as TaggedItem[];
   const items = rows.flatMap((r) => (r.items ? [{ ...r.items, category: r.items.categories?.name ?? '' }] : []))
     .sort((a, b) => a.category.localeCompare(b.category) || a.title.localeCompare(b.title));
-  const others = member.role === 'owner' ? (await visibleTags(db)).filter((t) => t.id !== id) : [];
+  const others = tag.owner_id === member.user_id
+    ? ((ensure(await db.from('tags').select('id, name').eq('owner_id', member.user_id).neq('id', id).order('name')) ?? []) as Tag[]) : [];
   return html(page(tag.name, tagPage(member, tag, items, others, url.searchParams.get('message')?.slice(0, 240) || ''), member, true));
 }
 
-// POST /tags/<id>/(rename|merge|delete), owner only.
+// POST /tags/<id>/(rename|merge|delete), the tag's owner only.
 export async function tagsPost(db: Database, member: Member, id: string, action: string, form: FormData) {
-  requireOwner(member);
   if (!uuid(id)) throw new HttpError(404, 'This tag could not be found.');
-  await getTag(db, id);
+  if ((await getTag(db, id)).owner_id !== member.user_id) throw new HttpError(403, 'Only the owner of this tag can change it.');
   if (action === 'rename') {
     const name = value(form, 'name', 100).replace(/\s+/g, ' ').trim();
     if (!name || name.length > 40) throw new InputError('Use a tag name of 1 to 40 characters.');

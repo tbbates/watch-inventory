@@ -6,6 +6,10 @@ import { authPage, confirmPage, mfaChallenge, mfaEnroll, mfaSettings, page } fro
 
 const forms = new Set(['/sign-in', '/accept-invite', '/forgot-password', '/new-password']);
 
+export function signInError(code: string | undefined) {
+  return code === 'user_banned' ? 'This account is disabled.' : 'Sign-in failed. Check your email and password.';
+}
+
 function formRedirect(path: string, message: string, next = '') {
   return redirect(`${path}?${new URLSearchParams(next ? { message, next } : { message })}`);
 }
@@ -137,7 +141,7 @@ export async function authPost(request: Request, path: string, form: FormData) {
     case '/auth/sign-in': {
       const next = safeNext(value(form, 'next', 2000));
       const { error } = await db.auth.signInWithPassword({ email, password });
-      if (error) return formRedirect('/sign-in', 'Sign-in failed. Check your email and password.', next);
+      if (error) return formRedirect('/sign-in', signInError(error.code), next);
       return claimAccess(db, next);
     }
     case '/auth/sign-out': {

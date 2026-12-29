@@ -34,10 +34,10 @@ insert into public.members (user_id, email, role) values
   ('00000000-0000-0000-0000-000000000001', 'owner@example.test', 'owner'),
   ('00000000-0000-0000-0000-000000000002', 'editor@example.test', 'member');
 -- Setups (S), Rods (R, editor views), Reels (L, hidden from editor).
-insert into public.categories (id, name, position) values
-  ('a0000000-0000-0000-0000-000000000001', 'Setups', 10),
-  ('b0000000-0000-0000-0000-000000000002', 'Rods', 11),
-  ('c0000000-0000-0000-0000-000000000003', 'Reels', 12);
+insert into public.categories (owner_id, id, name, position) values
+  ('00000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Setups', 10),
+  ('00000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000002', 'Rods', 11),
+  ('00000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000003', 'Reels', 12);
 insert into public.member_categories (user_id, category_id, role) values
   ('00000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'editor'),
   ('00000000-0000-0000-0000-000000000002', 'b0000000-0000-0000-0000-000000000002', 'viewer');

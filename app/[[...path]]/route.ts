@@ -9,6 +9,7 @@ import { assertOrigin, currentMember, database, homeUrl, html, HttpError, noCach
 import { mergeGet, mergePost } from '../../lib/merge.ts';
 import { iconGet, photoAction, photoGet, photosRemove, thumbnailsGet, upload } from '../../lib/media.ts';
 import { InputError, safeNext, uuid } from '../../lib/model.ts';
+import { accountsGet, accountsPost } from '../../lib/accounts.ts';
 import { sharingGet, sharingPost } from '../../lib/sharing.ts';
 import { consentGet, consentPost } from '../../lib/oauth.ts';
 import { reportGet } from '../../lib/report.ts';
@@ -64,6 +65,7 @@ export async function GET(request: Request) {
       throw new HttpError(401, 'Sign in with an account that has collection access.');
     }
     if (!section) return await chooser(db, member);
+    if (section === 'shared' && uuid(p1) && !p2) return await chooser(db, member, p1);
     if (section === 'files' && uuid(p1) && !p2) return await attachmentGet(db, member, p1, url.searchParams.has('view'));
     if (section === 'categories') return await categoriesGet(db, member, parts, url);
     if (section === 'c' && uuid(p1)) {
@@ -75,6 +77,7 @@ export async function GET(request: Request) {
       if (p2 === 'new' || (uuid(p2) && (!p3 || p3 === 'edit'))) return await itemGet(db, member, p1, p2, p3, url);
     }
     if (section === 'sharing' && !p1) return await sharingGet(db, member, request, url);
+    if (section === 'accounts' && !p1) return await accountsGet(db, member, url);
     if (section === 'assistant' && !p1) return await assistantGet(db, member, url);
     if (section === 'photos' && !p1) return await photosGet(db, member, url);
     if (section === 'tags' && !p2) return await tagsGet(db, member, p1, url);
@@ -112,6 +115,7 @@ export async function POST(request: Request) {
     const member = await requireMember(db);
     if (section === 'oauth' && p1 === 'consent' && !p2) return await consentPost(db, member, form);
     if (section === 'sharing') return await sharingPost(db, member, parts, form, homeUrl(request));
+    if (section === 'accounts') return await accountsPost(db, member, parts, form);
     if (section === 'assistant' && !p1) return await assistantPost(db, member, form);
     if (section === 'photos' && p1 && !p2) return await photosPost(db, member, p1, form);
     if (section === 'tags' && p1 && p2 && !p3) return await tagsPost(db, member, p1, p2, form);
