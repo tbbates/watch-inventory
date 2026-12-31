@@ -14,6 +14,7 @@ import { sharingGet, sharingPost } from '../../lib/sharing.ts';
 import { consentGet, consentPost } from '../../lib/oauth.ts';
 import { reportGet } from '../../lib/report.ts';
 import { searchGet } from '../../lib/search.ts';
+import { columnsPost } from '../../lib/table-columns.ts';
 import { itemTagPost, tagsGet, tagsPost } from '../../lib/tags.ts';
 import { itemPartPost } from '../../lib/parts.ts';
 import { itemValuationPost } from '../../lib/valuations.ts';
@@ -124,6 +125,7 @@ export async function POST(request: Request) {
       return await categoriesPost(db, member, parts, form);
     }
     if (section === 'c' && uuid(p1)) {
+      if (p2 === 'columns' && !p3) return await columnsPost(db, member, p1, form);
       if (p2 === 'attachments') return await attachmentPost(db, member, p1, null, p3 ?? '', p4 ?? '', form, url);
       if (uuid(p2) && p3 === 'attachments') return await attachmentPost(db, member, p1, p2, p4 ?? '', p5 ?? '', form, url);
       if (uuid(p2) && p3 === 'wear' && !p5) return await itemWearPost(db, member, p1, p2, p4 ?? '', form);

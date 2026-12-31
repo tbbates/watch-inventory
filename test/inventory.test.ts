@@ -176,12 +176,32 @@ test('isImageName matches raster images only (no svg)', async () => {
   for (const name of ['x.svg', 'y.pdf', 'jpg', null]) assert.equal(isImageName(name), false);
 });
 
-test('tableColumns: all fields by default, else only chosen, in field order', async () => {
-  const { tableColumns } = await import('../lib/model.ts');
+test('tableColumns: all fields by default, else the saved order without hidden ones; new fields go last', async () => {
+  const { columnsFromForm, tableColumns } = await import('../lib/model.ts');
   const fields = [field({ id: 'a' }), field({ id: 'b' }), field({ id: 'c' })];
-  assert.deepEqual(tableColumns(fields, new URLSearchParams()).map((f) => f.id), ['a', 'b', 'c']);
-  assert.deepEqual(tableColumns(fields, new URLSearchParams('cols=&cols=c&cols=a')).map((f) => f.id), ['a', 'c']);
-  assert.deepEqual(tableColumns(fields, new URLSearchParams('cols=')), []);
+  const ids = (choice: any) => tableColumns(fields, choice).map((f) => f.id);
+  assert.deepEqual(ids(null), ['a', 'b', 'c']);
+  assert.deepEqual(ids({ field_order: ['c', 'gone', 'a'], hidden: ['a'] }), ['c', 'b']);
+  const form = new FormData();
+  for (const id of ['c', 'x', 'a', 'b', 'c']) form.append('order', id);
+  for (const id of ['b', 'c', 'x']) form.append('cols', id);
+  const choice = columnsFromForm(fields, form);
+  assert.deepEqual(choice, { field_order: ['c', 'a', 'b'], hidden: ['a'] });
+  assert.deepEqual(ids(choice), ['c', 'b']);
+});
+
+test('table view shows saved columns in order; the picker keeps hidden ones in place', async () => {
+  const { itemList } = await import('../lib/views.ts');
+  const cat = { id: 'A', name: 'W', icon_path: null, icon_title: null, hide_name: false, position: 0 };
+  const fields = [field({ id: 'a', label: 'Aa' }), field({ id: 'b', label: 'Bb' }), field({ id: 'c', label: 'Cc' })];
+  const html = itemList(member, cat, fields, [{ id: 'i', category_id: 'A', title: 'T', created_at: '' }], [], [],
+    new URLSearchParams('view=table&q=T'), 1, 1, 24, [], undefined, [], undefined, undefined, { field_order: ['c', 'b', 'a'], hidden: ['b'] });
+  const order = (tag: string) => [...html.matchAll(new RegExp(`<${tag} data-column="(\\w)"`, 'g'))].map((m) => m[1]);
+  assert.deepEqual(order('th'), ['c', 'a']);
+  assert.deepEqual(order('li'), ['c', 'b', 'a']);
+  assert.match(html, /<form method="post" action="\/c\/A\/columns"[\s\S]*name="q" value="T"/);
+  assert.match(html, /value="a" checked/);
+  assert.doesNotMatch(html, /value="b" checked/);
 });
 
 test('xlsx writes a workbook with escaped strings and numeric cells', async () => {
@@ -518,7 +538,7 @@ test('category list shows its value totals with notes on what was counted', asyn
   const cat = { id: 'A', name: 'W', icon_path: null, icon_title: null, hide_name: false, position: 0 };
   const item = { id: 'i', category_id: 'A', title: 'T', created_at: '' };
   const html = itemList(member, cat, [], [item], [], [], new URLSearchParams(), 1, 1, 24, [], new Map(), [], summary);
-  assert.match(html, /class="value-summary"[\s\S]*USD\s2,500\.00[\s\S]*-USD\s100\.00[\s\S]*EUR\s50\.00/);
+  assert.match(html, /<details class="value-summary"><summary>Value<\/summary>[\s\S]*USD\s2,500\.00[\s\S]*-USD\s100\.00[\s\S]*EUR\s50\.00/);
   assert.match(html, /1 item counted at purchase price/);
   assert.match(html, /1 item has no value or purchase price/);
   assert.doesNotMatch(itemList(member, cat, [], [item], [], [], new URLSearchParams(), 1, 1, 24), /value-summary/);
@@ -529,7 +549,7 @@ test('collection home: totals per category and overall', async () => {
   const cats = [{ id: 'A', name: 'Watches<>', icon_path: null, icon_title: null, hide_name: false, position: 0 },
     { id: 'B', name: 'Empty', icon_path: null, icon_title: null, hide_name: false, position: 1 }];
   const html = categoryGrid(member, cats, { byCategory: new Map([['A', summary]]), overall: summary });
-  assert.match(html, /<table class="value-table">[\s\S]*Watches&lt;&gt;[\s\S]*USD\s2,500\.00[\s\S]*Overall/);
+  assert.match(html, /<details class="section value-section"><summary>[\s\S]*<table class="value-table">[\s\S]*Watches&lt;&gt;[\s\S]*USD\s2,500\.00[\s\S]*Overall/);
   assert.doesNotMatch(html, /<td>Empty<\/td>/);
   assert.doesNotMatch(categoryGrid(member, cats), /value-table/);
   assert.doesNotMatch(categoryGrid(member, cats, { byCategory: new Map(), overall: { rows: [], valued: 0, atCost: 0, missing: 0 } }), /value-table/);

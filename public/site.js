@@ -42,6 +42,95 @@ document.addEventListener('click', (event) => {
   body.append(...rows);
 });
 
+// Movable table columns: drag a handle in the header or the column picker, or use its arrow keys.
+// Header moves save at once; picker moves save with the form.
+function placeColumn(moved, target, after) {
+  const row = moved.parentElement;
+  if (row.tagName === 'TR') {
+    const from = moved.cellIndex;
+    const to = target.cellIndex;
+    for (const { cells } of row.closest('table').rows) cells[to][after ? 'after' : 'before'](cells[from]);
+  } else target[after ? 'after' : 'before'](moved);
+}
+
+async function saveHeaderMove(moved, target, after) {
+  const form = document.querySelector('form[data-columns]');
+  const status = document.querySelector('[data-columns-status]');
+  const entry = (column) => form.querySelector(`[data-column="${column.dataset.column}"]`);
+  placeColumn(moved, target, after);
+  placeColumn(entry(moved), entry(target), after);
+  // Checkbox changes not yet saved in the picker stay unsaved.
+  const body = new FormData(form);
+  body.delete('cols');
+  for (const box of form.querySelectorAll('input[name="cols"]')) if (box.defaultChecked) body.append('cols', box.value);
+  try {
+    const response = await fetch(form.action, { method: 'POST', body, credentials: 'same-origin', redirect: 'manual' });
+    if (response.type !== 'opaqueredirect') throw new Error();
+    status.textContent = '';
+  } catch {
+    status.textContent = 'Column order not saved. Reload and try again.';
+  }
+}
+
+function moveColumn(moved, target, after) {
+  if (moved.tagName === 'TH') void saveHeaderMove(moved, target, after);
+  else placeColumn(moved, target, after);
+}
+
+document.addEventListener('pointerdown', (event) => {
+  const handle = event.target instanceof Element && event.target.closest('[data-move]');
+  if (!handle || event.button !== 0) return;
+  const moved = handle.closest('[data-column]');
+  const wrap = moved.closest('.table-wrap');
+  let target = null;
+  let after = false;
+  const clear = () => target?.classList.remove('drop-before', 'drop-after');
+  const move = (e) => {
+    if (wrap) {
+      const box = wrap.getBoundingClientRect();
+      if (e.clientX > box.right - 40) wrap.scrollLeft += 12;
+      else if (e.clientX < box.left + 40) wrap.scrollLeft -= 12;
+    }
+    clear();
+    target = null;
+    for (const column of moved.parentElement.querySelectorAll(':scope > [data-column]')) {
+      const box = column.getBoundingClientRect();
+      const inside = wrap ? e.clientX >= box.left && e.clientX < box.right : e.clientY >= box.top && e.clientY < box.bottom;
+      if (!inside || column === moved) continue;
+      target = column;
+      after = wrap ? e.clientX > box.left + box.width / 2 : e.clientY > box.top + box.height / 2;
+      column.classList.add(after ? 'drop-after' : 'drop-before');
+    }
+  };
+  const end = (e) => {
+    handle.removeEventListener('pointermove', move);
+    handle.removeEventListener('pointerup', end);
+    handle.removeEventListener('pointercancel', end);
+    moved.classList.remove('moving');
+    clear();
+    if (e.type === 'pointerup' && target) moveColumn(moved, target, after);
+  };
+  handle.setPointerCapture(event.pointerId);
+  moved.classList.add('moving');
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+});
+
+document.addEventListener('keydown', (event) => {
+  const handle = event.target instanceof Element && event.target.closest('[data-move]');
+  if (!handle) return;
+  const moved = handle.closest('[data-column]');
+  const keys = moved.tagName === 'TH' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+  const after = event.key === keys[1];
+  if (!after && event.key !== keys[0]) return;
+  event.preventDefault();
+  const target = after ? moved.nextElementSibling : moved.previousElementSibling;
+  if (!target?.matches('[data-column]')) return;
+  moveColumn(moved, target, after);
+  handle.focus();
+});
+
 document.addEventListener('click', (event) => {
   if (!(event.target instanceof Element) || !event.target.closest('.sidebar-toggle')) return;
   const collapsed = document.documentElement.classList.toggle('sidebar-collapsed');
