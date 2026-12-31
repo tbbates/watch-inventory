@@ -425,10 +425,28 @@ export function attachmentDisposition(filename: string) {
 // Raster images only: SVG can carry script, so it stays a download.
 export const isImageName = (filename: string | null) => /\.(jpe?g|png|webp|avif|gif)$/i.test(filename ?? '');
 
-// Table columns: every field unless the query names some via cols=<field id>.
-// An empty cols= marks an explicit choice, so unchecking everything sticks.
-export function tableColumns(fields: CategoryField[], params: URLSearchParams) {
-  if (!params.has('cols')) return fields;
-  const chosen = new Set(params.getAll('cols'));
-  return fields.filter((f) => chosen.has(f.id));
+// Search, sort and filter parameters shared by a category's list and export.
+export const listKeys = ['q', 'sort', 'tag', 'show'];
+
+// A member's saved table columns for a category.
+export type ColumnChoice = { field_order: string[]; hidden: string[] };
+
+// Fields in the saved order. Ones the choice doesn't name (added later) keep their order at the end.
+export function orderFields(fields: CategoryField[], choice: ColumnChoice | null) {
+  const place = new Map(choice?.field_order.map((id, i) => [id, i]));
+  return [...fields].sort((a, b) => (place.get(a.id) ?? place.size) - (place.get(b.id) ?? place.size));
+}
+
+export const tableColumns = (fields: CategoryField[], choice: ColumnChoice | null) =>
+  orderFields(fields, choice).filter((f) => !choice?.hidden.includes(f.id));
+
+// The picker posts order=<field id> for every field, top to bottom, and cols=<field id> for each checked one.
+export function columnsFromForm(fields: CategoryField[], form: FormData): ColumnChoice {
+  const order = form.getAll('order').map(String);
+  const checked = new Set(form.getAll('cols').map(String));
+  const known = fields.filter((f) => order.includes(f.id)).map((f) => f.id);
+  return {
+    field_order: known.sort((a, b) => order.indexOf(a) - order.indexOf(b)),
+    hidden: known.filter((id) => !checked.has(id)),
+  };
 }

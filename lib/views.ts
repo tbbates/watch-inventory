@@ -1,5 +1,5 @@
-import { accuracyWarning, canEdit, canSeeMoney, dateLabel, displayFieldValue, dueText, signedSeconds, todayAction, todayIn, usedWord, wearStats, escape as e, includedLabels, isImageName, money, showChoices, statusLabels, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
-import type { AccuracyCheck, Attachment, Category, RotationRow, CategoryField, DueRow, Entry, Item, ItemPhoto, ItemValue, Member, CategoryRole, Post, Price, Role, ServiceRecord, Sharer, Tag, Valuation, ValueSummary } from './model.ts';
+import { accuracyWarning, canEdit, canSeeMoney, dateLabel, displayFieldValue, dueText, signedSeconds, todayAction, todayIn, usedWord, wearStats, escape as e, includedLabels, isImageName, listKeys, money, orderFields, showChoices, statusLabels, purchasePrices, signedMoney, sourceLabels, tableColumns, valuationAmount } from './model.ts';
+import type { AccuracyCheck, Attachment, Category, RotationRow, CategoryField, ColumnChoice, DueRow, Entry, Item, ItemPhoto, ItemValue, Member, CategoryRole, Post, Price, Role, ServiceRecord, Sharer, Tag, Valuation, ValueSummary } from './model.ts';
 import { assistantLink, assistants } from './assistants.ts';
 import type { Assistant } from './assistants.ts';
 import type { InboxPhoto } from './inbox.ts';
@@ -158,12 +158,15 @@ const gainText = (r: ValueSummary['rows'][number]) => r.gain === null ? '' : sig
 function valueSummaryLine(s?: ValueSummary) {
   if (!s?.rows.length) return '';
   const notes = valueNotes(s);
-  return `<p class="value-summary">Value: ${s.rows.map((r) => `<strong>${e(money(r.value, r.currency))}</strong>${r.gain === null ? ''
-    : ` (${e(gainText(r))})`}`).join(', ')}${notes ? ` <span class="muted">${e(notes)}.</span>` : ''}</p>`;
+  return `<details class="value-summary"><summary>Value</summary><p>${s.rows.map((r) => `<strong>${e(money(r.value, r.currency))}</strong>${r.gain === null ? ''
+    : ` (${e(gainText(r))})`}`).join(', ')}${notes ? ` <span class="muted">${e(notes)}.</span>` : ''}</p></details>`;
 }
 
 // Sortable tables: site.js sorts by data-sort when present, else the cell text.
-const sortHead = (label: string) => `<th><button type="button" class="text-button" data-sort>${e(label)}</button></th>`;
+const sortButton = (label: string) => `<button type="button" class="text-button" data-sort>${e(label)}</button>`;
+const sortHead = (label: string) => `<th>${sortButton(label)}</th>`;
+// Drag handle; site.js moves the closest [data-column], and arrow keys move it one place.
+const moveHandle = (label: string) => `<button type="button" class="move-handle" data-move aria-label="Move ${e(label)}" title="Drag to move">⠿</button>`;
 const sortKey = (key: string | number | null | undefined) => key == null || key === '' ? '' : ` data-sort="${e(String(key))}"`;
 const fieldSortKey = (field: CategoryField, v: ItemValue | undefined) => !v ? ''
   : field.field_type === 'money' || field.field_type === 'number' ? sortKey(v.value_number)
@@ -180,10 +183,10 @@ function valueTable(categories: Category[], totals?: CollectionTotals) {
     return s?.rows.length ? [`<tr><td><a href="/c/${c.id}">${e(c.name)}</a></td>${cells(s)}</tr>`] : [];
   });
   const notes = valueNotes(totals.overall);
-  return `<section class="section"><h2>Value</h2><div class="table-wrap"><table class="value-table">
+  return `<details class="section value-section"><summary><h2>Value</h2></summary><div class="table-wrap"><table class="value-table">
     <thead><tr>${sortHead('Category')}${sortHead('Current value')}${sortHead('Gain or loss')}</tr></thead>
     <tbody>${rows.join('')}</tbody><tfoot><tr><th>Overall</th>${cells(totals.overall)}</tr></tfoot></table></div>
-    <p class="muted">Gain or loss compares current value with purchase price, for items valued in the currency they were bought in.${notes ? ` ${e(notes)}.` : ''}</p></section>`;
+    <p class="muted">Gain or loss compares current value with purchase price, for items valued in the currency they were bought in.${notes ? ` ${e(notes)}.` : ''}</p></details>`;
 }
 
 export type AccuracyAlert = { item: Item; average: number };
@@ -271,14 +274,11 @@ function collectionLink(categoryId: string, params: URLSearchParams, updates: Re
 }
 
 export function itemList(member: Member, category: Category, fields: CategoryField[], items: Item[], values: ItemValue[], photos: ItemPhoto[], params: URLSearchParams, total: number, pageNumber: number, pageSize: number, attachments: Attachment[] = [],
-  tags = new Map<string, Tag[]>(), filterTags: Tag[] = [], summary?: ValueSummary, wornToday = new Set<string>()) {
+  tags = new Map<string, Tag[]>(), filterTags: Tag[] = [], summary?: ValueSummary, wornToday = new Set<string>(), choice: ColumnChoice | null = null) {
   const table = params.get('view') === 'table';
-  const columns = tableColumns(fields, params);
-  const chosen = params.getAll('cols');
-  const colInputs = params.has('cols') ? ['', ...chosen.filter(Boolean)].map((id) => `<input type="hidden" name="cols" value="${e(id)}">`).join('') : '';
+  const columns = tableColumns(fields, choice);
   const exportParams = new URLSearchParams();
-  for (const key of ['q', 'sort', 'tag', 'show']) if (params.get(key)) exportParams.set(key, params.get(key)!);
-  for (const id of params.has('cols') ? ['', ...chosen.filter(Boolean)] : []) exportParams.append('cols', id);
+  for (const key of listKeys) if (params.get(key)) exportParams.set(key, params.get(key)!);
   const byItem = new Map<string, Map<string, ItemValue>>();
   for (const v of values) {
     if (!byItem.has(v.item_id!)) byItem.set(v.item_id!, new Map());
@@ -293,7 +293,7 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
   const contents = !items.length
     ? `<div class="empty"><h2>${total === 0 && !params.get('q') && !params.get('tag') && !params.get('show') ? `No items in ${e(category.name)} yet` : 'No matching items'}</h2>${addButton}</div>`
     : table
-      ? `<div class="table-wrap"><table><thead><tr>${sortHead('Name')}${columns.map((f) => sortHead(f.label)).join('')}</tr></thead>
+      ? `<div class="table-wrap"><table><thead><tr>${sortHead('Name')}${columns.map((f) => `<th data-column="${f.id}">${moveHandle(f.label)}${sortButton(f.label)}</th>`).join('')}</tr></thead>
         <tbody>${items.map((item) => `<tr><td><a href="/c/${category.id}/${item.id}">${e(item.title)}</a>${statusBadge(item)}${tagChips(tags.get(item.id))}</td>
         ${columns.map((f) => { const v = byItem.get(item.id)?.get(f.id); return `<td${fieldSortKey(f, v)}>${e(displayFieldValue(f, v))}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`
       : `<div class="gallery">${items.map((item) => {
@@ -311,7 +311,7 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
   <section id="collection" data-hx-history="false">
   <form class="filters" action="/c/${category.id}" method="get" data-hx-get="/c/${category.id}" data-hx-target="#collection" data-hx-select="#collection"
     data-hx-swap="outerHTML" data-hx-push-url="true">
-    <input type="hidden" name="view" value="${table ? 'table' : 'gallery'}">${colInputs}
+    <input type="hidden" name="view" value="${table ? 'table' : 'gallery'}">
     <label class="search">Search <input type="search" name="q" value="${e(params.get('q'))}" placeholder="Name"></label>
     <label>Sort by <select name="sort">${[['Recently added', 'recent'], ['Name', 'title']]
       .map(([label, key]) => option(label, key, params.get('sort') ?? 'recent')).join('')}</select></label>
@@ -323,11 +323,11 @@ export function itemList(member: Member, category: Category, fields: CategoryFie
     ${collectionLink(category.id, params, { view: 'gallery' }, 'Gallery', !table)}${collectionLink(category.id, params, { view: 'table' }, 'Table', table)}
   </div></div>
   ${table ? `<div class="table-tools"><details class="column-picker"><summary>Columns</summary>
-    <form method="get" action="/c/${category.id}"><input type="hidden" name="view" value="table">
-    ${['q', 'sort', 'tag', 'show'].map((key) => params.get(key) ? `<input type="hidden" name="${key}" value="${e(params.get(key))}">` : '').join('')}
-    <input type="hidden" name="cols" value="">
-    ${fields.map((f) => `<label class="check"><input type="checkbox" name="cols" value="${f.id}"${columns.includes(f) ? ' checked' : ''}> ${e(f.label)}</label>`).join('')}
-    <button class="button secondary">Apply</button></form></details>
+    <form method="post" action="/c/${category.id}/columns" data-columns>
+    ${[...listKeys, 'page'].map((key) => params.get(key) ? `<input type="hidden" name="${key}" value="${e(params.get(key))}">` : '').join('')}
+    <ul>${orderFields(fields, choice).map((f) => `<li data-column="${f.id}">${moveHandle(f.label)}<input type="hidden" name="order" value="${f.id}">
+      <label class="check"><input type="checkbox" name="cols" value="${f.id}"${columns.includes(f) ? ' checked' : ''}> ${e(f.label)}</label></li>`).join('')}</ul>
+    <button class="button secondary">Save columns</button></form></details><span class="muted" role="status" data-columns-status></span>
     <a class="button secondary" href="${e(`/c/${category.id}/export?${exportParams}`)}" download>Export to Excel</a></div>` : ''}
   ${contents}
   ${pages > 1 ? `<nav class="pagination" aria-label="Item pages">

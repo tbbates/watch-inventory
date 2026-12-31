@@ -11,6 +11,7 @@ import { assistantFor } from './assistant-settings.ts';
 import { itemUpdatePrompt, suggestPromptText } from './assistants.ts';
 import { accuracyAlerts, itemAccuracy, itemWear } from './wear.ts';
 import { askButtons, categoryGrid, itemDetail, itemForm, itemJournal, itemList, liveStamp, page, suggestSection } from './views.ts';
+import { columnChoice } from './table-columns.ts';
 import { xlsx } from './xlsx.ts';
 import type { Cell } from './xlsx.ts';
 
@@ -109,7 +110,7 @@ export async function allRows<T>(build: () => { range: (from: number, to: number
 export async function categoryExport(db: Database, member: Member, categoryId: string, params: URLSearchParams) {
   const category = await getCategory(db, categoryId);
   requireViewer(member, categoryId);
-  const columns = tableColumns(visibleFields(member, categoryId, await getFields(db, categoryId)), params);
+  const columns = tableColumns(visibleFields(member, categoryId, await getFields(db, categoryId)), await columnChoice(db, member, categoryId));
   const items = await allRows<Item>(() => itemQuery(db, categoryId, params));
   const values: ItemValue[] = [];
   for (let i = 0; i < items.length; i += 100) {
@@ -154,14 +155,15 @@ export async function categoryList(db: Database, member: Member, categoryId: str
       ensure(await db.from('item_photos').select('*').in('item_id', ids).order('is_cover', { ascending: false }).order('created_at')) as ItemPhoto[],
     ])
     : [[] as ItemValue[], [] as ItemPhoto[]];
-  const [attachments, tags, filterTags, totals, worn] = await Promise.all([
+  const [attachments, tags, filterTags, totals, worn, choice] = await Promise.all([
     categoryAttachments(db, categoryId), tagsForItems(db, ids), categoryTags(db, categoryId), collectionTotals(db, [categoryId]),
     ids.length ? db.from('wear_log').select('item_id').in('item_id', ids).eq('worn_on', todayIn()) : null,
+    columnChoice(db, member, categoryId),
   ]);
   const wornToday = new Set(((worn ? ensure(worn) : null) ?? [] as { item_id: string }[]).map((w) => w.item_id));
   const panel = canEdit(member, categoryId) ? suggestSection(askButtons(await assistantFor(db, member.user_id), suggestPromptText(category.name))) : '';
   return html(page(category.name, itemList(member, category, fields, items, values, photos, params, result.count ?? 0, pageNumber, PAGE_SIZE,
-    (ensure(attachments) ?? []) as Attachment[], tags, filterTags, totals.byCategory.get(categoryId), wornToday) + panel, member));
+    (ensure(attachments) ?? []) as Attachment[], tags, filterTags, totals.byCategory.get(categoryId), wornToday, choice) + panel, member));
 }
 
 export async function itemGet(db: Database, member: Member, categoryId: string, id: string, mode: string, url: URL) {
